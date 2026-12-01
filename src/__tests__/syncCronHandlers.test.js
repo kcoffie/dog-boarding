@@ -7,6 +7,8 @@
  * Boundaries faked: Supabase client creation, the AGYD login (authenticate), the site_access
  * table (session store and breaker; siteAccess.test.js covers it), the sync runner and queue (tested in scraper/), and the cron_health writer.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ fake: 'supabase' })) }));
@@ -303,6 +305,28 @@ describe('REQ-109: cron-schedule', () => {
       ...STATS,
       reconcile: { mode: 'live', candidates: 2, present: 1, gone: 1, archived: 1, restores: 0, skipped: null, errors: 0, alertDelivered: true },
     }, null]);
+  });
+
+  /** @requirements REQ-111 */
+  it('records what the booking-status steps did, as counts (#399)', async () => {
+    const status = { changes: [{}, {}, {}], sweep: { opened: ['BKSWEP01', 'BKSWEP02'] }, guard: { count: 7 } };
+    runScheduleSync.mockResolvedValue({ action: 'scanned', ...STATS, reconcile: { ...REC, status } });
+    await call(cronSchedule);
+    const [, result] = writes('schedule').at(-1);
+    expect([result.statusChanges, result.sweepOpened, result.statusGuardTripped]).toStrictEqual([3, 2, true]);
+  });
+
+  /** @requirements REQ-111 */
+  it('a night the guard did not trip says so (#399)', async () => {
+    runScheduleSync.mockResolvedValue({ action: 'scanned', ...STATS, reconcile: { ...REC, status: { changes: [], sweep: { opened: [] }, guard: null } } });
+    await call(cronSchedule);
+    expect(writes('schedule').at(-1)[1].statusGuardTripped).toBe(false);
+  });
+
+  /** @requirements REQ-111 */
+  it('the schedule cron may run 60 s, so the sweep fits (#399)', () => {
+    const vercel = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
+    expect(vercel.functions['api/cron-schedule.js'].maxDuration).toBe(60);
   });
 
   it('a removed-bookings alert that was not delivered makes the run a failure (REQ-652)', async () => {

@@ -293,6 +293,12 @@ WHERE status = 'processing'
 4. Reload every open tab of the app, whatever page it's on (it's one app: a Settings tab runs the old code too). An old tab also shows deleted payments as live, and hides their freed nights from Outstanding, until reloaded. It can't pay a night twice.
 5. Re-run the Payroll step of the Phase 1 script (private notes): pay a night, see it locked, delete the payment with a note, see it under "Show deleted", pay the night again.
 
+### Deploying #399 (migration 033), once
+1. Kate runs `supabase/migrations/033_booking_status.sql`. Its NOTICE says how many bookings moved on (read on 12-01: 36) and which stay pending (3). It stops itself, changing nothing, if a boarding holds a status outside the seven.
+2. Kate runs `supabase/checks/033_booking_status_check.sql` as one run. It must start `check 033: ALL PASS (rolled back)`. Its INFO lines are counts to read, not tests.
+3. Merge, then `npm run check:deploy`. The old code may run between steps 1 and 3: it only ever writes `confirmed`, `pending` or `canceled`, which the new constraint accepts, so nothing breaks.
+4. The next morning: the declined booking is cancelled with reason `declined_on_site`, it has a `booking_status_changes` row, and the `sync-reconcile` alert names it. Gross for its nights drops by its rate a night.
+
 ## Manual operations
 
 ### Force a full sync (browser)
@@ -335,6 +341,16 @@ The nightly `cron-schedule` (00:05 UTC) checks this week's and next week's booki
 - **"Would cancel …" (report only):** the first night after the deploy; nothing changed.
 - **"N booking(s) … their page still opens":** not on either week's page but still live. Not cancelled. If it keeps happening, the schedule reader may be missing bookings: look at the page.
 - **"Not checked: …" / "Reconciliation stopped: …" / "N error(s)":** nothing was cancelled that night. More than 10 missing or more than 3 gone means a page probably didn't load right; it tries again the next night. Read the `schedule` row's `cron_health.result.reconcile`.
+- **#399 lines (REQ-111):**
+  - **"Cancelled <id> …: declined on the booking site" / "request canceled on the booking site":** its page says so. All its dogs' boardings are cancelled (off the rosters and pay). Nothing to do.
+  - **"Now counted in pay" / "No longer counted in pay":** a stay's status moved on the site (e.g. a request completed). Check the dates if it's a surprise.
+  - **"Status unknown, not counted in pay until mapped":** the site showed a code or text the app doesn't know. Add it to `src/utils/bookingStatus.js` (with a test) once its meaning is known; until then the stay is out of pay.
+  - **"Two different calendar codes in one scan":** nothing changed for it; look at the calendar. If it repeats, the calendar reader may be wrong.
+  - **"Not applied: N bookings would leave pay tonight":** a layout or parser change, not a real night. Nothing that would leave pay was changed. Look at the calendar page's `data-status` before the next night.
+  - **"Request <id> … has started but is still Requested on the site":** the dog may be there, but the site hasn't confirmed it, so it isn't paid. Fix it on the booking site. **"… was never confirmed on the site: left out of pay"** is the last time it's named.
+  - **"N past request(s) wait for tomorrow's check" / "Past-request check stopped: …":** the sweep opens at most 5 a night and stops on anything unexpected; it tries again the next night.
+  - Every change, alerted or not, is in `booking_status_changes`: `select external_id, old_status, new_status, source, site_value, seen_at from booking_status_changes order by seen_at desc limit 50;`
+  - Health query (should be 0): live boardings held as pending whose stay ended more than 35 days ago with no change row: `select count(*) from boardings b where b.cancelled_at is null and b.booking_status = 'pending' and b.departure_datetime < now() - interval '35 days' and not exists (select 1 from booking_status_changes c where c.boarding_id = b.id);`
 - Don't fix a booking by hand: the booking site is the source of truth.
 
 ---

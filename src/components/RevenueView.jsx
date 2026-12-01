@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useData } from '../context/DataContext';
 import { getDateRange, calculateNights } from '../utils/dateUtils';
-import { activeBoardings, nightRate } from '../utils/calculations';
+import { nightRate } from '../utils/calculations';
+import { countedBoardings } from '../utils/bookingStatus';
 
 export default function RevenueView({ startDate, days }) {
   const { dogs, boardings: allBoardings } = useData();
-  const boardings = activeBoardings(allBoardings);
+  // Only stays that count in pay: not cancelled, not requests (#399)
+  const boardings = countedBoardings(allBoardings);
   const [sortField, setSortField] = useState('checkout');
   const [sortDir, setSortDir] = useState('desc');
 

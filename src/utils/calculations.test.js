@@ -326,3 +326,20 @@ describe('REQ-036: one calculation for nights and pay', () => {
     expect(calculateDaytimeGross([noDayRate], [b('x1', 'x', '2026-10-22T16:00:00Z', '2026-10-24T10:00:00Z', 60)], '2026-10-23')).toBe(0);
   });
 });
+
+/** @requirements REQ-111 */
+describe('REQ-111: only confirmed, in-progress and completed stays count (#399)', () => {
+  const dogs = [{ id: 'r', name: 'Rowan Test', nightRate: 60, dayRate: 30 }];
+  // Checked in 11/24 4pm, out 11/26 10am: the nights of 11/24 and 11/25
+  const stay = (bookingStatus) => [{ id: 'r1', dogId: 'r', arrivalDateTime: '2026-11-24T16:00:00Z', departureDateTime: '2026-11-26T10:00:00Z', nightRate: 60, bookingStatus }];
+  const twoNights = (status) => calculateGross(dogs, stay(status), '2026-11-24') + calculateGross(dogs, stay(status), '2026-11-25');
+
+  it("a request's two nights add $0 to Gross", () => expect(twoNights('pending')).toBe(0));
+  it("a declined request's two nights add $0", () => expect(twoNights('declined')).toBe(0));
+  it("an unknown status's two nights add $0", () => expect(twoNights('unknown')).toBe(0));
+  it('a stay in progress counts: $120', () => expect(twoNights('in_progress')).toBe(120));
+  it('a completed stay counts: $120', () => expect(twoNights('completed')).toBe(120));
+  it('a confirmed stay counts: $120', () => expect(twoNights('confirmed')).toBe(120));
+  it('a request has no night in the overnight count either', () => expect(countOvernightDogs(dogs, stay('pending'), '2026-11-24')).toBe(0));
+  it("a request's stay gross is $0", () => expect(calculateBoardingGross(dogs[0], stay('pending')[0], ['2026-11-24', '2026-11-25'])).toBe(0));
+});

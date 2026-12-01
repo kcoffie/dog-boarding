@@ -9,6 +9,7 @@ import { detectChangesSync } from './changeDetection.js';
 import { mappingLogger } from './logger.js';
 import { enqueue } from './syncQueue.js';
 import { siteDate, siteNow } from '../../utils/siteClock.js';
+import { applyBookingStatus } from './bookingStatus.js';
 
 /**
  * Identify night and day line items from a pricing result.
@@ -506,7 +507,7 @@ export async function upsertBoarding(supabase, boardingData) {
     if ('day_rate'      in boardingData) updateFields.day_rate      = boardingData.day_rate;
     if (boardingData.arrival_ampm   != null) updateFields.arrival_ampm   = boardingData.arrival_ampm;
     if (boardingData.departure_ampm != null) updateFields.departure_ampm = boardingData.departure_ampm;
-    if (boardingData.booking_status != null) updateFields.booking_status = boardingData.booking_status;
+    // booking_status is written only by applyBookingStatus, which logs the change (#399)
     mappingLogger.log(
       `[Mapping] Updating boarding ${existing.id} (${boardingData.external_id}) —`,
       `billed=$${updateFields.billed_amount ?? 'null'},`,
@@ -835,6 +836,12 @@ export async function mapAndSaveAppointment(externalData, options = {}) {
     // 2b. The form is fetched by this pet's own ID (REQ-501)
     if (pet?.id) await enqueueFormJob(supabase, boarding, pet.id, pet.name);
     else mappingLogger.log(`[Mapping] ⏭️ Form fetch skipped for boarding ${boarding.id} — no pet ID`);
+  }
+
+  // 2c. The page's status, through the one writer: every dog's boarding, each change logged (#399).
+  // A new boarding was inserted with it already, so only a real change is written.
+  if (externalData.booking_status != null) {
+    await applyBookingStatus(supabase, bookingId, externalData.booking_status, 'detail', externalData.booking_status_text ?? null);
   }
 
   // A boarding of this booking on a dog that isn't on its page now is left alone and reported

@@ -445,10 +445,12 @@ describe('getPictureOfDay diff logic', () => {
     expect(result.boarders[0]).toHaveProperty('departure_datetime');
   });
 
-  it('boarders: excludes cancelled bookings', async () => {
+  /** @requirements REQ-111 */
+  it('boarders: excludes a request canceled or declined on the site, as the sync spells them (#399)', async () => {
     const boarderRows = [
       { booking_status: 'confirmed', arrival_datetime: '2026-04-29T00:00:00Z', departure_datetime: '2026-05-02T00:00:00Z', dogs: { name: 'Nutmeg' } },
-      { booking_status: 'cancelled', arrival_datetime: '2026-04-29T00:00:00Z', departure_datetime: '2026-05-02T00:00:00Z', dogs: { name: 'Ghost' } },
+      { booking_status: 'canceled', arrival_datetime: '2026-04-29T00:00:00Z', departure_datetime: '2026-05-02T00:00:00Z', dogs: { name: 'Ghost' } },
+      { booking_status: 'declined', arrival_datetime: '2026-04-29T00:00:00Z', departure_datetime: '2026-05-02T00:00:00Z', dogs: { name: 'Shadow' } },
     ];
     const supa = buildSupaMock({ boarderRows });
 

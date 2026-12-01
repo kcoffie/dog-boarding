@@ -11,6 +11,7 @@ import { fetchAllSchedulePages } from './schedule.js';
 import { fetchAppointmentDetails, nameFromTitle } from './extraction.js';
 import { DetailRedirected } from './redirects.js';
 import { mapAndSaveAppointment } from './mapping.js';
+import { applyBookingStatus } from './bookingStatus.js';
 import { reconcileArchivedAppointments } from './reconcile.js';
 import { fetchAndStoreBoardingForm, formJobPetMatches } from './forms.js';
 import { dequeueOne, markDone, markFailed, requeueForRestore } from './syncQueue.js';
@@ -366,6 +367,14 @@ export async function runSync(options = {}) {
         );
         if (shouldSkip) {
           syncLog(`[Sync] ⏭️ Skipping ${appt.id} — ${skipReason}`);
+          // A saved booking now declined or cancelled on the site: its boardings learn it (#399)
+          if (skipReason.startsWith('booking_status')) {
+            try {
+              await applyBookingStatus(supabase, appt.id, details.booking_status, 'detail', details.booking_status_text ?? null);
+            } catch (statusErr) {
+              syncError(`[Sync] ❌ ${appt.id}: ${statusErr.message}`);
+            }
+          }
           result.appointmentsSkipped++;
           continue;
         }

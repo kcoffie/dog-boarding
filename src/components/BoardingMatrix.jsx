@@ -6,6 +6,7 @@ import EmployeeDropdown from './EmployeeDropdown';
 import BoardingFormModal from './BoardingFormModal';
 import { useBoardingForms, isBoardingUpcoming } from '../hooks/useBoardingForms';
 import { calculateGross, calculateNet, countOvernightDogs as countStays, nightRate, nightStays } from '../utils/calculations';
+import { countedBoardings, countsForPay } from '../utils/bookingStatus';
 
 function getFormLinkColor(relevantBoarding, formData) {
   if (!relevantBoarding) return 'text-slate-900';
@@ -147,21 +148,21 @@ export default function BoardingMatrix({ startDate, days = DEFAULT_MATRIX_DAYS }
     for (const boarding of active) {
       if (isDayPresent(boarding, dateStr)) {
         isDay = true;
-        if (boarding.bookingStatus === 'pending') isPending = true;
+        if (!countsForPay(boarding.bookingStatus)) isPending = true;
       }
       if (isOvernight(boarding, dateStr)) {
         isNight = true;
-        if (boarding.bookingStatus === 'pending') isPending = true;
+        if (!countsForPay(boarding.bookingStatus)) isPending = true;
       }
     }
 
     if (isNight) {
       return isPending
-        ? <div className="w-7 h-7 mx-auto rounded-lg border-2 border-indigo-400 bg-indigo-50" title="Pending overnight request" />
+        ? <div className="w-7 h-7 mx-auto rounded-lg border-2 border-indigo-400 bg-indigo-50" title="Not confirmed: not counted in pay" />
         : <div className="w-7 h-7 mx-auto rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-600 shadow-sm" title="Overnight" />;
     } else if (isDay) {
       return isPending
-        ? <div className="w-7 h-7 mx-auto rounded-lg border-2 border-amber-400 bg-amber-50" title="Pending day request" />
+        ? <div className="w-7 h-7 mx-auto rounded-lg border-2 border-amber-400 bg-amber-50" title="Not confirmed: not counted in pay" />
         : <div className="w-7 h-7 mx-auto rounded-lg bg-gradient-to-br from-amber-400 to-amber-500 shadow-sm" title="Day only" />;
     }
 
@@ -188,8 +189,8 @@ export default function BoardingMatrix({ startDate, days = DEFAULT_MATRIX_DAYS }
 
   // The night rate(s) this dog's stays in range count at: the booking's price first (#342)
   const nightRateLabel = (dog) => {
-    const rates = [...new Set(boardings
-      .filter(b => !b.cancelledAt && b.dogId === dog.id && dates.some(d => isOvernight(b, d)))
+    const rates = [...new Set(countedBoardings(boardings)
+      .filter(b => b.dogId === dog.id && dates.some(d => isOvernight(b, d)))
       .map(b => nightRate(b, dog)))].sort((a, b) => a - b);
     if (rates.length === 0) return `$${dog.nightRate ?? 0}`;
     if (rates.length === 1) return `$${rates[0]}`;

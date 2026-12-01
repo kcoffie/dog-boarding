@@ -1,4 +1,5 @@
 import { isOvernight } from './dateUtils';
+import { countedBoardings } from './bookingStatus';
 
 /**
  * A boarding that reconciliation marked as gone from the booking site
@@ -32,15 +33,16 @@ function byArrival(a, b) {
 
 /**
  * Who stays overnight on a date, and at what rate. Every view that counts nights or money
- * uses this, so they can't disagree (#342). Cancelled boardings have no nights. A dog counts
+ * uses this, so they can't disagree (#342). Cancelled boardings have no nights, and neither do
+ * requests, declined or unknown-status stays (#399, countedBoardings). A dog counts
  * once a night; if two of its boardings cover the night, the one that arrived first sets the rate.
  * @param {Array} dogs - List of dogs
- * @param {Array} boardings - List of boardings (cancelled ones are left out here)
+ * @param {Array} boardings - List of boardings (cancelled and uncounted ones are left out here)
  * @param {string} dateStr - Date in YYYY-MM-DD format
  * @returns {Array<{dog: Object, boarding: Object, rate: number}>} - One entry per dog, in dogs order
  */
 export function nightStays(dogs, boardings, dateStr) {
-  const tonight = activeBoardings(boardings).filter(b => isOvernight(b, dateStr));
+  const tonight = countedBoardings(boardings).filter(b => isOvernight(b, dateStr));
   const stays = [];
   for (const dog of dogs) {
     const [first] = tonight.filter(b => b.dogId === dog.id).sort(byArrival);
@@ -153,6 +155,7 @@ export function calculateDaytimeCredit(petNames, dogs, netPercentage) {
  */
 export function calculateBoardingGross(dog, boarding, dates) {
   let total = 0;
+  if (countedBoardings([boarding]).length === 0) return total;
   const rate = nightRate(boarding, dog);
   for (const dateStr of dates) {
     if (isOvernight(boarding, dateStr)) {

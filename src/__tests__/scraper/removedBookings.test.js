@@ -84,7 +84,7 @@ describe('REQ-108: the nightly check cancels a booking removed from the booking 
     expect(syncRow(db, 'BKGONE01').sync_status).toBe('archived');
     expect([rec.mode, rec.archived]).toEqual(['live', 1]);
     expect(rec.gone).toEqual([{ external_id: 'BKGONE01', service_type: 'BKGONE01 title', pet_name: 'Dog A',
-      check_in_datetime: '2026-11-03T16:00:00+00:00', check_out_datetime: '2026-11-12T17:00:00+00:00', dogs: 2 }]);
+      check_in_datetime: '2026-11-03T16:00:00+00:00', check_out_datetime: '2026-11-12T17:00:00+00:00', dogs: 2, reason: 'appointment_archived' }]);
   });
 
   it("another booking whose ID starts with this one's is left alone", async () => {
@@ -178,7 +178,7 @@ describe('REQ-108: the nightly check cancels a booking removed from the booking 
     booking(db, 'BKGONE01', '2026-11-03T16:00:00+00:00', '2026-11-12T17:00:00+00:00');
     const rec = await night(db, { pageCounts: [12, 0] });
     expect(authenticatedFetch).not.toHaveBeenCalled();
-    expect(rec).toEqual({ mode: 'live', candidates: 0, present: [], gone: [], archived: 0, restores: [], skipped: "Not checked: this week's or next week's page showed no bookings", errors: 0 });
+    expect(rec).toEqual({ mode: 'live', candidates: 0, present: [], gone: [], archived: 0, restores: [], skipped: "Not checked: this week's or next week's page showed no bookings", errors: 0, opened: [], statusChanges: [] });
   });
 
   it("this week's page showed no bookings: nothing is checked either", async () => {

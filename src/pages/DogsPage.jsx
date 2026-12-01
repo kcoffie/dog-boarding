@@ -5,6 +5,7 @@ import { useBoardingForms } from '../hooks/useBoardingForms';
 import { calculateNights, formatName } from '../utils/dateUtils';
 import { bookingDateTime, siteNow } from '../utils/siteClock';
 import { nightRate } from '../utils/calculations';
+import { countedBoardings } from '../utils/bookingStatus';
 
 export default function DogsPage() {
   // Dogs and boardings come only from the booking site's sync: no add, edit, delete or deactivate here (#351, #342)
@@ -32,9 +33,9 @@ export default function DogsPage() {
   };
 
   // A stay's gross counts its nights at the booking's price, as on Payroll (#342).
-  // A cancelled boarding has no nights (REQ-108), so it's $0.
+  // A cancelled boarding has no nights (REQ-108), nor does a request or an unknown status (#399): $0.
   const getBoardingGross = (boarding) =>
-    boarding.cancelledAt ? 0 :
+    countedBoardings([boarding]).length === 0 ? 0 :
     calculateNights(boarding.arrivalDateTime, boarding.departureDateTime) *
     nightRate(boarding, dogs.find(d => d.id === boarding.dogId));
 

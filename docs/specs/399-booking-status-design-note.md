@@ -1,6 +1,6 @@
 # #399 design note: a booking's status on the booking site decides whether it counts
 
-**Status:** architect: proceed with changes (2026-12-01); all 13 findings folded in below. Kate's decisions on #399 (2026-12-01) are folded in; her answers to the last two questions are at the end. Not built.
+**Status:** architect: proceed with changes (2026-12-01); all 13 findings folded in below. Kate's decisions on #399 (2026-12-01) are folded in; her answers to the last two questions are at the end. Built 2026-12-01 (REQ-111, ADR-013); what the build changed is under "Build notes" at the end.
 
 ## Problem
 The app reads a booking's page once and then trusts what it read. Bookings start on the booking site as requests, and a request ends as a stay or is declined. The app misses both endings:
@@ -108,3 +108,11 @@ No new secret or service. The new table holds booking IDs and statuses only (no 
 ## Kate's answers (2026-12-01)
 1. In progress counts: **yes**.
 2. Report-only first night: **no**; changes apply from the first night.
+
+## Build notes (2026-12-01)
+Where the build differs from the plan above, and why:
+1. **The sweep also opens live boardings held as `declined` or `canceled`**, not only `pending`/`unknown`. A detail re-read that the filter skips (declined, cancelled) now writes the status (item 10), but only reconcile and the sweep cancel. Without this, such a boarding would sit live (out of pay, on the roster with "(?)") until it re-entered the two-week window.
+2. **Reconcile still reports "page still opens" for a page with no status block** (confirmed). Item 4 drops the line for every non-cancel status; a confirmed booking missing from the calendar is still the "schedule reader may be missing bookings" signal, so it stays for that case only.
+3. **The morning boarders list leaves out a live `declined` or `canceled` boarding** (item 9 replaced the dead `'cancelled'` check with the spellings the sync writes), for the night between a status write and the cancel.
+4. **The Calendar still lists live requests and unknown statuses** (day cells and Arriving/Staying/Departing); only its totals leave them out. It's the schedule, as the rosters are. Open for Kate.
+5. **Migration 033's check** gates on structure (the backfill left no qualifying request, no reverse case, each backfill row matches its code and boarding, none on a cancelled boarding) and shows the counts as INFO lines, so a booking that moved on between the 12-01 read and the run doesn't stop the deploy by itself.

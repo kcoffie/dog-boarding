@@ -56,8 +56,10 @@ import { mapAndSaveAppointment } from './mapping.js';
 import { fetchAndStoreBoardingForm, formJobPetMatches } from './forms.js';
 import { DetailRedirected } from './redirects.js';
 import { alertAndLog } from '../alertKate.js';
-import { reconcileArchivedAppointments, restoreArchivedBooking } from './reconcile.js';
+import { reconcileArchivedAppointments, restoreArchivedBooking, sweepPastRequests } from './reconcile.js';
+import { applyBookingStatus, applyCalendarStatuses, startedRequests, payChanges } from './bookingStatus.js';
 import { siteDate, siteNow, siteMidnight, formatSiteDate } from '../../utils/siteClock.js';
+import { countsForPay } from '../../utils/bookingStatus.js';
 
 const BASE_URL = process.env.VITE_EXTERNAL_SITE_URL || 'https://agirlandyourdog.com';
 const CURSOR_WINDOW_WEEKS = 8;
@@ -260,8 +262,9 @@ async function saveCursorDate(supabase, date) {
  *   error?: string,
  * }>}
  */
-export async function runScheduleSync(supabase, { reconcile = false } = {}) {
+export async function runScheduleSync(supabase, { reconcile = false, now = new Date() } = {}) {
   console.log('[SyncRunner:Schedule] Starting schedule sync');
+  const startedAt = Date.now();
 
   let cookies;
   try {
@@ -374,7 +377,13 @@ export async function runScheduleSync(supabase, { reconcile = false } = {}) {
   // Only the nightly cron reconciles; the Integration Check's scans stay check-only (#316)
   let reconcileResult;
   if (reconcile) {
+    // The calendar's status codes first, then the pages reconcile opens, then the past-request sweep (#399)
+    const calendar = await applyCalendarCodes(supabase, allDaytimeAppts);
     reconcileResult = await reconcileScheduleWindow(supabase, { seenIds, appointments, pageDates: [today, nextWeek], pageCounts });
+    const sweep = await sweepPastRequests(supabase, {
+      seenIds, openedIds: new Set(reconcileResult.opened), now, deadline: startedAt + SWEEP_BUDGET_MS,
+    });
+    reconcileResult.status = await statusReport(supabase, { calendar, reconcile: reconcileResult, sweep, now });
     reconcileResult.alertDelivered = await alertReconcile(supabase, reconcileResult);
   }
 
@@ -446,7 +455,7 @@ function sundayOf(date) {
  */
 export async function reconcileScheduleWindow(supabase, { seenIds, appointments, pageDates, pageCounts, now = new Date() }) {
   const reportOnly = siteDate(siteNow(now)) < RECONCILE_LIVE_FROM;
-  const out = { mode: reportOnly ? 'report_only' : 'live', candidates: 0, present: [], gone: [], archived: 0, restores: [], skipped: null, errors: 0 };
+  const out = { mode: reportOnly ? 'report_only' : 'live', candidates: 0, present: [], gone: [], archived: 0, restores: [], skipped: null, errors: 0, opened: [], statusChanges: [] };
 
   let archivedSeen = [];
   try {
@@ -497,7 +506,46 @@ export async function reconcileScheduleWindow(supabase, { seenIds, appointments,
     archived: result.archived,
     skipped: result.skipped,
     errors: out.errors + result.errors,
+    opened: result.opened,
+    statusChanges: result.statusChanges,
   };
+}
+
+/** The sweep opens no more pages once the nightly run has used this long (maxDuration is 60 s, #399). */
+export const SWEEP_BUDGET_MS = 40_000;
+
+// The calendar codes from tonight's pages. A failure is reported, never fatal: the scan's own work stands.
+async function applyCalendarCodes(supabase, daytimeRows) {
+  try {
+    return await applyCalendarStatuses(supabase, daytimeRows);
+  } catch (err) {
+    console.error(`[SyncRunner:Status] ❌ Calendar status codes not applied: ${errorText(err)}`);
+    return { changes: [], conflicts: [], unknown: [], guard: null, error: errorText(err) };
+  }
+}
+
+/**
+ * Everything #399 learned tonight, for the alert and the health row: every change, unknown statuses
+ * (calendar code or page text), code conflicts, the mass-change guard, the sweep, and requests that
+ * have started but are still Requested.
+ */
+async function statusReport(supabase, { calendar, reconcile, sweep, now }) {
+  const changes = [...calendar.changes, ...reconcile.statusChanges, ...sweep.changes];
+  const unknown = [
+    ...calendar.unknown,
+    ...[...reconcile.statusChanges, ...sweep.changes]
+      .filter((c) => c.new_status === 'unknown')
+      .map((c) => ({ external_id: c.external_id, text: c.site_value })),
+  ];
+  let started = [];
+  let errors = calendar.error ? 1 : 0;
+  try {
+    started = await startedRequests(supabase, now);
+  } catch (err) {
+    console.error(`[SyncRunner:Status] ❌ ${errorText(err)}`);
+    errors++;
+  }
+  return { changes, conflicts: calendar.conflicts, unknown, guard: calendar.guard, started, sweep, errors };
 }
 
 const shortDate = (iso) => formatSiteDate(iso, { month: 'numeric', day: 'numeric' }) ?? '?';
@@ -511,11 +559,12 @@ const shortDate = (iso) => formatSiteDate(iso, { month: 'numeric', day: 'numeric
  */
 export async function alertReconcile(supabase, rec) {
   const report = rec.mode === 'report_only';
-  const lines = rec.gone.map((g) => {
+  const goneLine = (g, verb) => {
     const dogs = report ? '' : `, ${g.dogs} dog(s)`;
     const name = g.pet_name ? ` (${g.pet_name})` : '';
-    return `${report ? 'Would cancel' : 'Cancelled'} ${g.external_id} "${g.service_type || ''}"${name}, ${shortDate(g.check_in_datetime)} → ${shortDate(g.check_out_datetime)}${dogs}: removed on the booking site, or moved outside the next two weeks`;
-  });
+    return `${verb} ${g.external_id} "${g.service_type || ''}"${name}, ${shortDate(g.check_in_datetime)} → ${shortDate(g.check_out_datetime)}${dogs}: ${WHY[g.reason] ?? WHY.appointment_archived}`;
+  };
+  const lines = rec.gone.map((g) => goneLine(g, report ? 'Would cancel' : 'Cancelled'));
   if (rec.restores.length > 0) {
     lines.push(`${report ? 'Would re-read' : 'Re-reading'} ${rec.restores.length} cancelled booking(s) seen on the site again, to restore them: ${rec.restores.join(', ')}`);
   }
@@ -524,11 +573,59 @@ export async function alertReconcile(supabase, rec) {
   }
   if (rec.skipped) lines.push(rec.skipped);
   if (rec.errors > 0) lines.push(`${rec.errors} error(s) while checking: see the schedule cron's log`);
+  if (rec.status) lines.push(...statusLines(rec.status, goneLine));
   if (lines.length === 0) return null;
   const header = report
     ? '🔎 Q Boarding sync, removed bookings (report only: nothing changed tonight)'
     : '🗑️ Q Boarding sync, removed bookings';
   return alertAndLog(supabase, RECONCILE_ALERT_JOB, `${header}\n• ${lines.join('\n• ')}`);
+}
+
+const WHY = {
+  appointment_archived: 'removed on the booking site, or moved outside the next two weeks',
+  declined_on_site: 'declined on the booking site',
+  request_canceled_on_site: 'request canceled on the booking site',
+};
+
+// One line per booking and move, in the order they happened
+function moveLines(changes) {
+  const seen = new Set();
+  const out = [];
+  for (const c of changes) {
+    const text = `${c.external_id} (${c.old_status ?? 'confirmed'} → ${c.new_status})`;
+    if (!seen.has(text)) out.push(text);
+    seen.add(text);
+  }
+  return out;
+}
+
+// Only what touches pay or the roster: every change is in booking_status_changes (#399)
+function statusLines(status, goneLine) {
+  const lines = [];
+  const moves = payChanges(status.changes);
+  const into = moveLines(moves.filter((c) => countsForPay(c.new_status)));
+  const outOf = moveLines(moves.filter((c) => !countsForPay(c.new_status)));
+  if (into.length > 0) lines.push(`Now counted in pay: ${into.join(', ')}`);
+  if (outOf.length > 0) lines.push(`No longer counted in pay: ${outOf.join(', ')}`);
+  if (status.unknown.length > 0) {
+    lines.push(`Status unknown, not counted in pay until mapped: ${status.unknown.map((u) => (u.code != null
+      ? `${u.external_id} (calendar code ${u.code})` : `${u.external_id} (page says "${u.text}")`)).join(', ')}`);
+  }
+  if (status.conflicts.length > 0) lines.push(`Two different calendar codes in one scan, status not changed: ${status.conflicts.join(', ')}`);
+  if (status.guard) lines.push(`Not applied: ${status.guard.count} bookings would leave pay tonight, check the calendar parser`);
+  const { sweep } = status;
+  lines.push(...sweep.cancelled.map((g) => goneLine(g, 'Cancelled')));
+  if (sweep.backlog > 0) lines.push(`${sweep.backlog} past request(s) wait for tomorrow's check`);
+  if (sweep.stopped) lines.push(sweep.stopped);
+  if (sweep.errors > 0) lines.push(`${sweep.errors} error(s) in the past-request check: see the schedule cron's log`);
+  if (status.errors > 0) lines.push(`${status.errors} error(s) reading booking statuses: see the schedule cron's log`);
+  for (const r of status.started) {
+    const dates = `${shortDate(r.arrival)} → ${shortDate(r.departure)}`;
+    lines.push(r.final
+      ? `Request ${r.external_id} (${dates}) was never confirmed on the site: left out of pay. Fix it on the booking site if the dog stayed`
+      : `Request ${r.external_id} (${dates}) has started but is still Requested on the site: not counted in pay until the site shows it in progress or completed`);
+  }
+  return lines;
 }
 
 // A 429/403 isn't the item's fault: put it back without using a retry, then stop (#324)
@@ -804,6 +901,15 @@ export async function runDetailSync(supabase, { runResetStuck = true } = {}) {
   const { skip: shouldSkip, reason: skipReason } = applyDetailFilters(details, item.title);
   if (shouldSkip) {
     console.log(`[SyncRunner:Detail] ⏭️ SKIP ${item.external_id} — ${skipReason}`);
+    // A booking already saved that's now declined or cancelled: its boardings learn it (#399). Not
+    // fatal: the nightly sweep opens it again (it opens declined and cancelled ones still live).
+    if (skipReason.startsWith('booking_status')) {
+      try {
+        await applyBookingStatus(supabase, item.external_id, details.booking_status, 'detail', details.booking_status_text ?? null);
+      } catch (statusErr) {
+        console.error(`[SyncRunner:Detail] ❌ ${item.external_id}: ${errorText(statusErr)}`);
+      }
+    }
     // Recorded so later URL changes on this item aren't taken as edits (#278, syncQueue.enqueue)
     await markDone(supabase, item.id, { meta: withRestoreBlocked({ ...(item.meta || {}), detail_skip: skipReason }, item.source_url) });
     const remaining = await getQueueDepth(supabase);
