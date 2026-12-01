@@ -90,7 +90,7 @@ describe('REQ-111: the detail cron\'s re-read that the filter skips', () => {
     const result = await runDetailSync(db, { runResetStuck: false });
     expect([result.action, result.reason]).toEqual(['skipped', 'booking_status: declined']);
     expect(statuses(db)).toEqual(['declined', 'declined']);
-    expect(log(db).map((c) => [c.source, c.new_status])).toEqual([['detail', 'declined'], ['detail', 'declined']]);
+    expect(log(db).map((c) => [c.source, c.new_status, c.site_value])).toEqual([['detail', 'declined', 'Declined'], ['detail', 'declined', 'Declined']]);
   });
 
   it('a skip for another reason (a daycare page) writes no status', async () => {
@@ -99,5 +99,15 @@ describe('REQ-111: the detail cron\'s re-read that the filter skips', () => {
     const result = await runDetailSync(db, { runResetStuck: false });
     expect(result.action).toBe('skipped');
     expect(statuses(db)).toEqual(['pending', 'pending']);
+  });
+});
+
+describe('REQ-111: mapping with writeStatus: false (Sync Now)', () => {
+  it('a request read again as Completed keeps its status and logs nothing; a new booking still gets its status', async () => {
+    const db = createFakeSupabase();
+    await mapAndSaveAppointment(read('Requested'), { supabase: db, writeStatus: false });
+    expect(statuses(db)).toEqual(['pending', 'pending']);
+    await mapAndSaveAppointment(read('Completed'), { supabase: db, writeStatus: false });
+    expect([statuses(db), log(db)]).toEqual([['pending', 'pending'], []]);
   });
 });

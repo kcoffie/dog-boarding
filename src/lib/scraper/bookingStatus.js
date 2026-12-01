@@ -38,8 +38,8 @@ export function readEventStatus(html) {
 
 // A page with no status block says only "not a request": it must not undo the stay's progress,
 // or a page read during a stay would flip-flop with the calendar's code. The calendar's own code may.
+// (`next` is never null here: both callers stop on a null status first.)
 function shouldWrite(oldStatus, next, source) {
-  if (next == null) return false;
   const old = oldStatus ?? 'confirmed';
   if (old === next) return false;
   if (source !== 'calendar' && next === 'confirmed' && (old === 'in_progress' || old === 'completed')) return false;

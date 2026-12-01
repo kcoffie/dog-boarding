@@ -1,4 +1,5 @@
--- Check for migration 033 (#399). Run it in the Supabase SQL editor AFTER the migration, as one run.
+-- Check for migration 033 (#399). Run it in the Supabase SQL editor right AFTER the migration, as one run
+-- (before the nightly sync at 4:05pm San Francisco time can move a stay on).
 --
 -- It ALWAYS ends in an error, on purpose: the error rolls everything back (nothing is left behind)
 -- and its message is the result, since the editor shows only the last statement. Expect:
@@ -103,8 +104,8 @@ BEGIN
   SELECT count(*) INTO n
   FROM booking_status_changes l JOIN boardings b ON b.id = l.boarding_id
   WHERE l.source = 'backfill' AND b.booking_status IS DISTINCT FROM l.new_status;
-  INSERT INTO check_033 (name, outcome) VALUES ('6c every backfill row matches its boarding''s status now',
-    CASE WHEN n = 0 THEN 'PASS' ELSE 'FAIL: ' || n END);
+  -- INFO, not a test: the old code, still live until the merge, may re-read a backfilled stay and write 'confirmed'
+  INSERT INTO check_033 (name, outcome) VALUES ('INFO backfill rows whose boarding has moved on since (0 if run right after the migration): ' || n, 'INFO');
 
   SELECT count(*) INTO n FROM booking_status_changes
   WHERE source = 'backfill' AND (old_status <> 'pending' OR new_status NOT IN ('confirmed', 'in_progress', 'completed') OR site_value NOT IN ('1', '5', '6'));

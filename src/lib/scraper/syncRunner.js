@@ -380,11 +380,21 @@ export async function runScheduleSync(supabase, { reconcile = false, now = new D
     // The calendar's status codes first, then the pages reconcile opens, then the past-request sweep (#399)
     const calendar = await applyCalendarCodes(supabase, allDaytimeAppts);
     reconcileResult = await reconcileScheduleWindow(supabase, { seenIds, appointments, pageDates: [today, nextWeek], pageCounts });
-    const sweep = await sweepPastRequests(supabase, {
-      seenIds, openedIds: new Set(reconcileResult.opened), now, deadline: startedAt + SWEEP_BUDGET_MS,
-    });
+    let sweep;
+    let throttled = null;
+    try {
+      sweep = await sweepPastRequests(supabase, {
+        seenIds, openedIds: new Set(reconcileResult.opened), now, deadline: startedAt + SWEEP_BUDGET_MS,
+      });
+    } catch (err) {
+      // Reconcile may already have cancelled bookings: say so before the error ends the run
+      throttled = err;
+      const why = err instanceof SiteThrottled ? `the booking site answered ${err.status}` : `it failed (${errorText(err)})`;
+      sweep = { opened: [], changes: [], cancelled: [], backlog: 0, stopped: `Past-request check stopped: ${why}; the run ended`, errors: 0 };
+    }
     reconcileResult.status = await statusReport(supabase, { calendar, reconcile: reconcileResult, sweep, now });
     reconcileResult.alertDelivered = await alertReconcile(supabase, reconcileResult);
+    if (throttled) throw throttled;
   }
 
   const nextCursor = advanceCursor(cursorDate);
@@ -511,11 +521,15 @@ export async function reconcileScheduleWindow(supabase, { seenIds, appointments,
   };
 }
 
-/** The sweep opens no more pages once the nightly run has used this long (maxDuration is 60 s, #399). */
-export const SWEEP_BUDGET_MS = 40_000;
+/**
+ * The sweep opens no more pages once the nightly run has used this long (#399). The run may take
+ * 300 s (vercel.json, as Fluid compute's default): the scan takes ~25 s and reconcile up to ~85 s,
+ * so this leaves room for the sweep and the alert.
+ */
+export const SWEEP_BUDGET_MS = 180_000;
 
 // The calendar codes from tonight's pages. A failure is reported, never fatal: the scan's own work stands.
-async function applyCalendarCodes(supabase, daytimeRows) {
+export async function applyCalendarCodes(supabase, daytimeRows) {
   try {
     return await applyCalendarStatuses(supabase, daytimeRows);
   } catch (err) {
@@ -524,21 +538,53 @@ async function applyCalendarCodes(supabase, daytimeRows) {
   }
 }
 
+/** How far back the nightly alert reads changes made by detail reads (the detail crons run after it). */
+export const DETAIL_CHANGES_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Status changes made by detail reads (detail crons, the Integration Check's drain) since the last
+ * nightly run, so the alert names them too (#399). Each is marked live if its boarding isn't cancelled.
+ */
+export async function recentDetailChanges(supabase, now = new Date()) {
+  const since = new Date(now.getTime() - DETAIL_CHANGES_WINDOW_MS).toISOString();
+  const { data, error } = await supabase
+    .from('booking_status_changes')
+    .select('external_id, boarding_id, old_status, new_status, source, site_value, seen_at')
+    .eq('source', 'detail')
+    .gte('seen_at', since);
+  if (error) throw new Error(`recent detail status changes couldn't be read: ${error.message}`);
+  if (data.length === 0) return [];
+  const { data: rows, error: bErr } = await supabase
+    .from('boardings')
+    .select('id, cancelled_at')
+    .in('id', [...new Set(data.map((c) => c.boarding_id))]);
+  if (bErr) throw new Error(`recent detail status changes couldn't be read: ${bErr.message}`);
+  const cancelled = new Set(rows.filter((b) => b.cancelled_at).map((b) => b.id));
+  return data.map((c) => ({ ...c, live: c.boarding_id != null && !cancelled.has(c.boarding_id) }));
+}
+
 /**
  * Everything #399 learned tonight, for the alert and the health row: every change, unknown statuses
  * (calendar code or page text), code conflicts, the mass-change guard, the sweep, and requests that
  * have started but are still Requested.
  */
-async function statusReport(supabase, { calendar, reconcile, sweep, now }) {
-  const changes = [...calendar.changes, ...reconcile.statusChanges, ...sweep.changes];
+export async function statusReport(supabase, { calendar, reconcile, sweep, now }) {
+  let errors = calendar.error ? 1 : 0;
+  let detail = [];
+  try {
+    detail = await recentDetailChanges(supabase, now);
+  } catch (err) {
+    console.error(`[SyncRunner:Status] ❌ ${errorText(err)}`);
+    errors++;
+  }
+  const changes = [...calendar.changes, ...reconcile.statusChanges, ...sweep.changes, ...detail];
   const unknown = [
     ...calendar.unknown,
-    ...[...reconcile.statusChanges, ...sweep.changes]
+    ...[...reconcile.statusChanges, ...sweep.changes, ...detail]
       .filter((c) => c.new_status === 'unknown')
       .map((c) => ({ external_id: c.external_id, text: c.site_value })),
   ];
   let started = [];
-  let errors = calendar.error ? 1 : 0;
   try {
     started = await startedRequests(supabase, now);
   } catch (err) {

@@ -13,7 +13,7 @@ vi.mock('../../lib/scraper/auth.js', async (importOriginal) => ({
 }));
 vi.mock('../../lib/alertKate.js', () => ({ alertAndLog: vi.fn(async () => true) }));
 
-import { reconcileScheduleWindow, alertReconcile } from '../../lib/scraper/syncRunner.js';
+import { reconcileScheduleWindow, alertReconcile, statusReport, applyCalendarCodes } from '../../lib/scraper/syncRunner.js';
 import { sweepPastRequests, SWEEP_MAX, SWEEP_RECHECK_DAYS } from '../../lib/scraper/reconcile.js';
 import { authenticatedFetch, SiteThrottled } from '../../lib/scraper/auth.js';
 import { alertAndLog } from '../../lib/alertKate.js';
@@ -144,7 +144,7 @@ const past = (checkIn, checkOut) => [`${checkIn}T10:00:00+00:00`, `${checkOut}T1
 const sweep = (db, opts = {}) => sweepPastRequests(db, { seenIds: new Set(), openedIds: new Set(), now: NOW, ...opts });
 
 describe('REQ-111: the sweep opens past requests that left the calendar', () => {
-  it('the Corky case: a past request now Declined is cancelled as declined_on_site, archived, logged and stamped', async () => {
+  it('a request declined after it left the calendar is cancelled as declined_on_site, archived, logged and stamped', async () => {
     const db = createFakeSupabase();
     booking(db, 'BKSWEP01', ...past('2026-11-24', '2026-11-28'));
     answers({ BKSWEP01: pageWith('Declined') });
@@ -351,5 +351,211 @@ describe('REQ-111: the nightly alert says what changed pay', () => {
       '• Request BKREQ001 (11/30 → 12/3) has started but is still Requested on the site: not counted in pay until the site shows it in progress or completed',
       '• Request BKREQ002 (10/20 → 10/27) was never confirmed on the site: left out of pay. Fix it on the booking site if the dog stayed',
     ]);
+  });
+});
+
+// Stryker survivors on the first build: each names a rule the tests above didn't pin
+describe('REQ-111: edges of reconcile\'s page read and the sweep', () => {
+  it('reconcile lists every booking it opened (the sweep skips them)', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKOPEN01', ...IN_WINDOW);
+    booking(db, 'BKOPEN02', ...IN_WINDOW, { status: 'confirmed' });
+    answers({ BKOPEN01: pageWith('Requested'), BKOPEN02: gone });
+    expect((await night(db)).opened.sort()).toEqual(['BKOPEN01', 'BKOPEN02']);
+  });
+
+  it('report-only nights write no status from a page', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKREPT01', ...IN_WINDOW);
+    answers({ BKREPT01: pageWith('Completed') });
+    await reconcileScheduleWindow(db, { seenIds: new Set(), appointments: [], pageDates: PAGES, pageCounts: [12, 9], now: new Date('2026-10-27T12:00:00Z') });
+    expect([boardingOf(db, 'BKREPT01').booking_status, changes(db)]).toEqual(['pending', []]);
+  });
+
+  it('reconcile: a status that can\'t be written is counted as an error, and the night goes on', async () => {
+    const db = createFakeSupabase({ failOn: (t, op) => (t === 'booking_status_changes' && op === 'insert' ? { message: 'db down' } : null) });
+    booking(db, 'BKERRS01', ...IN_WINDOW);
+    answers({ BKERRS01: pageWith('Completed') });
+    expect((await night(db)).errors).toBe(1);
+  });
+
+  it('sweep: a page that redirects writes no status, only the cancel', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKGONE09', ...past('2026-11-24', '2026-11-28'));
+    answers({ BKGONE09: gone });
+    const out = await sweep(db);
+    expect([changes(db), out.changes, boardingOf(db, 'BKGONE09').booking_status]).toEqual([[], [], 'pending']);
+  });
+
+  it('sweep: a two-dog booking is ordered by its earliest check-out', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKORDR01', ...past('2026-11-20', '2026-11-22'));
+    booking(db, 'BKORDR02', ...past('2026-11-20', '2026-11-25'), { dogs: 2 });
+    boardingOf(db, 'BKORDR02').departure_datetime = '2026-11-21T10:15:00+00:00';
+    answers({ BKORDR01: pageWith('Requested'), BKORDR02: pageWith('Requested') });
+    await sweep(db);
+    expect(opened()).toEqual(['BKORDR02', 'BKORDR01']);
+  });
+
+  it('sweep: the same check-out day opens in booking-ID order', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKTIEB02', ...past('2026-11-20', '2026-11-22'));
+    booking(db, 'BKTIEB01', ...past('2026-11-20', '2026-11-22'));
+    answers({ BKTIEB01: pageWith('Requested'), BKTIEB02: pageWith('Requested') });
+    await sweep(db);
+    expect(opened()).toEqual(['BKTIEB01', 'BKTIEB02']);
+  });
+
+  it('sweep: a page that can\'t be opened (not a 429) stops the sweep with an error', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKNETE01', ...past('2026-11-20', '2026-11-22'));
+    authenticatedFetch.mockRejectedValue(new Error('socket hang up'));
+    const out = await sweep(db);
+    expect([out.errors, out.stopped]).toEqual([1, "Past-request check stopped: BKNETE01 couldn't be opened (socket hang up)"]);
+  });
+
+  it('sweep: the requests can\'t be read: a stop and an error, nothing opened', async () => {
+    const db = createFakeSupabase({ failOn: (t, op) => (t === 'boardings' && op === 'select' ? { message: 'db down' } : null) });
+    const out = await sweep(db);
+    expect([out.errors, out.stopped, opened()]).toEqual([1, "Past-request check stopped: the requests to check couldn't be read (db down)", []]);
+  });
+
+  it('sweep: the sync rows can\'t be read: a stop and an error', async () => {
+    const db = createFakeSupabase({ failOn: (t, op) => (t === 'sync_appointments' && op === 'select' ? { message: 'db down' } : null) });
+    booking(db, 'BKROWE01', ...past('2026-11-20', '2026-11-22'));
+    const out = await sweep(db);
+    expect([out.errors, out.stopped]).toEqual([1, "Past-request check stopped: the requests to check couldn't be read (db down)"]);
+  });
+
+  it('sweep: a stamp that can\'t be saved is not an error (it is just opened again sooner)', async () => {
+    const db = createFakeSupabase({ failOn: (t, op) => (t === 'sync_appointments' && op === 'update' ? { message: 'db down' } : null) });
+    booking(db, 'BKSTMP01', ...past('2026-11-20', '2026-11-22'));
+    answers({ BKSTMP01: pageWith('Requested') });
+    expect((await sweep(db)).errors).toBe(0);
+  });
+
+  it('sweep: nothing to look at opens nothing and returns quietly', async () => {
+    const db = createFakeSupabase();
+    expect(await sweep(db)).toEqual({ opened: [], changes: [], cancelled: [], backlog: 0, stopped: null, errors: 0 });
+  });
+});
+
+describe('REQ-111: the night\'s status report, as the alert reads it', () => {
+  const emptySweep = { opened: [], changes: [], cancelled: [], backlog: 0, stopped: null, errors: 0 };
+  const calendar = (extra = {}) => ({ changes: [], conflicts: [], unknown: [], guard: null, ...extra });
+  const change = (external_id, new_status, source, site_value) => ({ external_id, old_status: 'pending', new_status, source, site_value, live: true });
+
+  it('joins the calendar\'s, reconcile\'s and the sweep\'s changes, in that order', async () => {
+    const db = createFakeSupabase();
+    const out = await statusReport(db, {
+      calendar: calendar({ changes: [change('BKCAL001', 'completed', 'calendar', '6')] }),
+      reconcile: { statusChanges: [change('BKREC001', 'completed', 'page', 'Completed')] },
+      sweep: { ...emptySweep, changes: [change('BKSWP001', 'completed', 'sweep', 'Completed')] },
+      now: NOW,
+    });
+    expect(out.changes.map((c) => c.external_id)).toEqual(['BKCAL001', 'BKREC001', 'BKSWP001']);
+    expect(out.errors).toBe(0);
+  });
+
+  it('an unknown page text from reconcile or the sweep is listed with its text, after the calendar\'s codes', async () => {
+    const db = createFakeSupabase();
+    const out = await statusReport(db, {
+      calendar: calendar({ unknown: [{ external_id: 'BKCAL002', code: 9 }] }),
+      reconcile: { statusChanges: [change('BKREC002', 'unknown', 'page', 'On hold'), change('BKREC003', 'completed', 'page', 'Completed')] },
+      sweep: { ...emptySweep, changes: [change('BKSWP002', 'unknown', 'sweep', 'Paused')] },
+      now: NOW,
+    });
+    expect(out.unknown).toEqual([{ external_id: 'BKCAL002', code: 9 }, { external_id: 'BKREC002', text: 'On hold' }, { external_id: 'BKSWP002', text: 'Paused' }]);
+  });
+
+  it('lists started requests, and counts an error if they can\'t be read or the calendar step failed', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKSTRT01', ...past('2026-11-30', '2026-12-03'));
+    const ok = await statusReport(db, { calendar: calendar(), reconcile: { statusChanges: [] }, sweep: emptySweep, now: NOW });
+    expect(ok.started.map((r) => r.external_id)).toEqual(['BKSTRT01']);
+    const bad = createFakeSupabase({ failOn: (t, op) => (t === 'boardings' && op === 'select' ? { message: 'db down' } : null) });
+    const out = await statusReport(bad, { calendar: calendar({ error: 'x' }), reconcile: { statusChanges: [] }, sweep: emptySweep, now: NOW });
+    expect([out.errors, out.started]).toEqual([2, []]);
+  });
+
+  it('a calendar step that throws is reported, not fatal', async () => {
+    const db = createFakeSupabase({ failOn: (t, op) => (t === 'boardings' && op === 'select' ? { message: 'db down' } : null) });
+    expect(await applyCalendarCodes(db, [{ external_id: 'BKCAL003', appointment_date: '2026-11-27', status: 6 }]))
+      .toEqual({ changes: [], conflicts: [], unknown: [], guard: null, error: "the boardings on the scanned days couldn't be read: db down" });
+  });
+
+  it('the alert names a cancelled request, an unknown page text and status errors', async () => {
+    const base = { mode: 'live', candidates: 0, present: [], gone: [], archived: 0, restores: [], skipped: null, errors: 0 };
+    await alertReconcile({}, { ...base,
+      gone: [{ external_id: 'BKCANC09', service_type: 't', pet_name: null, check_in_datetime: '2026-11-24T10:00:00+00:00', check_out_datetime: '2026-11-28T10:15:00+00:00', dogs: 1, reason: 'request_canceled_on_site' }],
+      status: { changes: [], conflicts: [], unknown: [{ external_id: 'BKUNKN09', text: 'On hold' }], guard: null, started: [], sweep: emptySweep, errors: 2 },
+    });
+    expect(alertAndLog.mock.calls[0][2].split('\n').slice(1)).toEqual([
+      '• Cancelled BKCANC09 "t", 11/24 → 11/28, 1 dog(s): request canceled on the booking site',
+      '• Status unknown, not counted in pay until mapped: BKUNKN09 (page says "On hold")',
+      "• 2 error(s) reading booking statuses: see the schedule cron's log",
+    ]);
+  });
+
+  it('an old row with no status reads as confirmed in a pay line', async () => {
+    const base = { mode: 'live', candidates: 0, present: [], gone: [], archived: 0, restores: [], skipped: null, errors: 0 };
+    await alertReconcile({}, { ...base, status: { changes: [{ external_id: 'BKNULL01', old_status: null, new_status: 'declined', live: true }], conflicts: [], unknown: [], guard: null, started: [], sweep: emptySweep } });
+    expect(alertAndLog.mock.calls[0][2].split('\n')[1]).toBe('• No longer counted in pay: BKNULL01 (confirmed → declined)');
+  });
+});
+
+describe('REQ-111: reconcile with writeStatus: false (Sync Now), and the sweep\'s cap and order', () => {
+  it('reconcile without status writes: a Completed page writes nothing, a Declined page is still cancelled', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKNOWR01', ...IN_WINDOW);
+    booking(db, 'BKNOWR02', ...IN_WINDOW);
+    answers({ BKNOWR01: pageWith('Completed'), BKNOWR02: pageWith('Declined') });
+    const { reconcileArchivedAppointments } = await import('../../lib/scraper/reconcile.js');
+    await reconcileArchivedAppointments(db, new Set(), new Date('2026-10-26T00:00:00Z'), new Date('2026-11-08T00:00:00Z'), { writeStatus: false });
+    expect([boardingOf(db, 'BKNOWR01').booking_status, boardingOf(db, 'BKNOWR02').cancellation_reason, changes(db)]).toEqual(['pending', 'declined_on_site', []]);
+  });
+
+  it('reconcile: a cancel that fails leaves the status as it was (cancel first, then the status)', async () => {
+    const db = createFakeSupabase({ failOn: (t, op) => (t === 'sync_appointments' && op === 'update' ? { message: 'boom' } : null) });
+    booking(db, 'BKFIRS01', ...IN_WINDOW);
+    answers({ BKFIRS01: pageWith('Declined') });
+    await night(db);
+    expect([boardingOf(db, 'BKFIRS01').booking_status, boardingOf(db, 'BKFIRS01').cancelled_at, changes(db)]).toEqual(['pending', null, []]);
+  });
+
+  it('sweep: more than 3 removed pages: none of those cancelled, a declined one still is, and it says so', async () => {
+    const db = createFakeSupabase();
+    const ids = ['BKCAPG01', 'BKCAPG02', 'BKCAPG03', 'BKCAPG04'];
+    for (const id of ids) booking(db, id, ...past('2026-11-20', '2026-11-22'));
+    booking(db, 'BKCAPD01', ...past('2026-11-20', '2026-11-23'));
+    answers({ ...Object.fromEntries(ids.map((id) => [id, gone])), BKCAPD01: pageWith('Declined') });
+    const out = await sweep(db);
+    expect(ids.map((id) => boardingOf(db, id).cancelled_at)).toEqual([null, null, null, null]);
+    expect(boardingOf(db, 'BKCAPD01').cancellation_reason).toBe('declined_on_site');
+    expect(out.stopped).toBe('Past-request check: 4 bookings look removed (more than 3), none of those cancelled');
+  });
+
+  it('sweep: exactly 3 removed pages are cancelled', async () => {
+    const db = createFakeSupabase();
+    const ids = ['BKCAP301', 'BKCAP302', 'BKCAP303'];
+    for (const id of ids) booking(db, id, ...past('2026-11-20', '2026-11-22'));
+    answers(Object.fromEntries(ids.map((id) => [id, gone])));
+    const out = await sweep(db);
+    expect(ids.map((id) => boardingOf(db, id).cancellation_reason)).toEqual(['appointment_archived', 'appointment_archived', 'appointment_archived']);
+    expect(out.stopped).toBeNull();
+  });
+
+  it('sweep: pages read before an unexpected answer are still acted on', async () => {
+    const db = createFakeSupabase();
+    booking(db, 'BKBEFR01', ...past('2026-11-20', '2026-11-21'));
+    booking(db, 'BKBEFR02', ...past('2026-11-20', '2026-11-22'));
+    answers({ BKBEFR01: pageWith('Declined'), BKBEFR02: login });
+    await sweep(db);
+    expect(boardingOf(db, 'BKBEFR01').cancellation_reason).toBe('declined_on_site');
+  });
+
+  it('readEventStatus: an empty status block reads unknown', async () => {
+    const { readEventStatus } = await import('../../lib/scraper/bookingStatus.js');
+    expect(readEventStatus('<div class="event-status"><div class="field-value"></div></div>')).toEqual({ status: 'unknown', text: '' });
   });
 });

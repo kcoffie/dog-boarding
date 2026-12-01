@@ -21,6 +21,7 @@ vi.mock('../../lib/scraper/extraction.js', async (importOriginal) => ({
 vi.mock('../../lib/scraper/appointmentFilter.js', () => ({ applyDetailFilters: vi.fn(() => ({ skip: false })) }));
 vi.mock('../../lib/scraper/mapping.js', () => ({ mapAndSaveAppointment: vi.fn() }));
 vi.mock('../../lib/scraper/reconcile.js', () => ({ reconcileArchivedAppointments: vi.fn() }));
+vi.mock('../../lib/scraper/bookingStatus.js', () => ({ applyBookingStatus: vi.fn(async () => []) }));
 vi.mock('../../lib/scraper/forms.js', () => ({ fetchAndStoreBoardingForm: vi.fn(), formJobPetMatches: vi.fn(async () => true) }));
 vi.mock('../../lib/scraper/syncQueue.js', () => ({ dequeueOne: vi.fn(), markDone: vi.fn(), markFailed: vi.fn(), requeueForRestore: vi.fn() }));
 vi.mock('../../lib/scraper/syncSettingsRow.js', () => ({ readSettingsRow: vi.fn(async () => ({ id: 1 })) }));
@@ -40,6 +41,8 @@ import { mapAndSaveAppointment } from '../../lib/scraper/mapping.js';
 import { reconcileArchivedAppointments } from '../../lib/scraper/reconcile.js';
 import { dequeueOne, markDone, markFailed, requeueForRestore } from '../../lib/scraper/syncQueue.js';
 import { fetchAndStoreBoardingForm, formJobPetMatches } from '../../lib/scraper/forms.js';
+import { applyDetailFilters } from '../../lib/scraper/appointmentFilter.js';
+import { applyBookingStatus } from '../../lib/scraper/bookingStatus.js';
 
 // Every query resolves to an empty list; inserts return a sync log row. Records each sync_logs update.
 function makeDb() {
@@ -232,7 +235,7 @@ describe('REQ-661: Sync Now and pet identity', () => {
     mapAndSaveAppointment.mockResolvedValue({ stats: { syncCreated: true }, notices: [] });
     const db = makeDb();
     await runSync({ supabase: db });
-    expect(mapAndSaveAppointment.mock.calls[0][1]).toEqual({ supabase: db, schedulePetIds: ['10002', '10001'] });
+    expect(mapAndSaveAppointment.mock.calls[0][1]).toEqual({ supabase: db, schedulePetIds: ['10002', '10001'], writeStatus: false });
   });
 
   it("a page with no pet element is named from its schedule title before the first date (#49)", async () => {
@@ -249,5 +252,36 @@ describe('REQ-661: Sync Now and pet identity', () => {
     mapAndSaveAppointment.mockResolvedValue({ stats: { syncCreated: true }, notices: ['the notice'] });
     await runSync({ supabase: makeDb() });
     expect(syncLogger.warn).toHaveBeenCalledWith('[Sync] ⚠️ A: the notice');
+  });
+});
+
+/** @requirements REQ-111 */
+describe('REQ-111: Sync Now writes no booking status (#399): it runs as the signed-in user, who cannot write the status log', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchAllSchedulePages.mockResolvedValue([appt('A')]);
+    fetchAppointmentDetails.mockResolvedValue({ pet_name: 'Dog A', pets: [{ id: '10001', name: 'Dog A' }], check_in_datetime: '2026-10-24T17:00:00Z' });
+    mapAndSaveAppointment.mockResolvedValue({ stats: { syncCreated: true }, notices: [] });
+    reconcileArchivedAppointments.mockResolvedValue({ archived: 0, warnings: 0, errors: 0, skipped: null });
+    dequeueOne.mockResolvedValue(null);
+  });
+
+  it('its save asks mapping not to write the status', async () => {
+    await runSync({ supabase: makeDb() });
+    expect(mapAndSaveAppointment.mock.calls[0][1].writeStatus).toBe(false);
+  });
+
+  it('its reconcile asks for no status writes', async () => {
+    await runSync({ supabase: makeDb() });
+    expect(reconcileArchivedAppointments.mock.calls[0][4]).toEqual({ writeStatus: false });
+  });
+
+  it('a page skipped as declined writes nothing either', async () => {
+    fetchAppointmentDetails.mockResolvedValue({ pets: [], booking_status: 'declined', booking_status_text: 'Declined' });
+    applyDetailFilters.mockReturnValueOnce({ skip: true, reason: 'booking_status: declined' });
+    const result = await runSync({ supabase: makeDb() });
+    expect(applyBookingStatus).not.toHaveBeenCalled();
+    expect(result.appointmentsSkipped).toBe(1);
   });
 });

@@ -295,7 +295,7 @@ WHERE status = 'processing'
 
 ### Deploying #399 (migration 033), once
 1. Kate runs `supabase/migrations/033_booking_status.sql`. Its NOTICE says how many bookings moved on (read on 12-01: 36) and which stay pending (3). It stops itself, changing nothing, if a boarding holds a status outside the seven.
-2. Kate runs `supabase/checks/033_booking_status_check.sql` as one run. It must start `check 033: ALL PASS (rolled back)`. Its INFO lines are counts to read, not tests.
+2. Right after, Kate runs `supabase/checks/033_booking_status_check.sql` as one run (before 4:05pm San Francisco time, when the nightly sync runs). It must start `check 033: ALL PASS (rolled back)`. Its INFO lines are counts to read, not tests.
 3. Merge, then `npm run check:deploy`. The old code may run between steps 1 and 3: it only ever writes `confirmed`, `pending` or `canceled`, which the new constraint accepts, so nothing breaks.
 4. The next morning: the declined booking is cancelled with reason `declined_on_site`, it has a `booking_status_changes` row, and the `sync-reconcile` alert names it. Gross for its nights drops by its rate a night.
 

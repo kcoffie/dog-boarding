@@ -21,7 +21,8 @@
   - the calendar codes the nightly scan already reads (0 extra requests);
   - the page reconcile already opens for a booking missing from the calendar (0 extra);
   - a small sweep of past requests that left the calendar: at most 5 pages a night, each booking at most every 3 days, only within 35 days of check-out.
-- **A declined or cancelled booking is cancelled like a removed one** (ADR-010's all-or-nothing cancel and archive, with its own reason), and is restored the same way if the site lists it again.
+- **A declined or cancelled booking is cancelled like a removed one** (ADR-010's all-or-nothing cancel and archive, with its own reason), and is restored the same way if the site lists it again. The cancel comes first, then the status, so a failed cancel leaves nothing half done. The sweep keeps ADR-010's cap: more than 3 removed pages in a night cancels none of them.
+- **Only server-side runs write statuses.** The change log is service-role only; Sync Now runs in the browser as the signed-in user, so it writes no status and the nightly run records it. No new database permission for signed-in users.
 - **Guards, not a report-only night** (Kate's Q2): more than 5 bookings leaving pay in one night applies none of those moves; two codes in one scan changes nothing. Each is in that night's alert. Migration 033's backfill is checked on production before the merge.
 - **A request still Requested after check-in is named every night**, then once more 35 days after check-out ("left out of pay"). The site is fixed, never the app.
 
@@ -35,7 +36,7 @@
 - A real stay the site leaves as Requested is out of pay until the site moves it on; the alert names it each night.
 - An unknown code or text is out of pay until mapped; the alert names it the first night.
 - Without the backfill, 36 real past stays would have left pay: it runs in the migration, before the code ships.
-- The nightly run may now take up to ~45 s (60 s allowed); the sweep stops opening pages after 40 s.
+- The nightly run may take longer: up to ~2 min on a busy night. `maxDuration` is set to 300 s (Fluid compute's default, made explicit; the design note's 60 s would have cut reconcile short), and the sweep stops opening pages after 180 s. A 429 or any other error in the sweep still sends the night's alert first.
 - The Calendar still lists live requests and unknown statuses (it's the schedule); only the money leaves them out.
 
 ## How we'll know

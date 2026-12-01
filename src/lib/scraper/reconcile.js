@@ -199,7 +199,8 @@ const goneEntry = (c, reason) => ({
  * Every one of a removed booking's boardings is cancelled (`<id>` and each `<id>_pN`, one per dog), then
  * its row is archived; if a write fails, the dogs already cancelled are un-cancelled and the row stays
  * active, so the next run finds it again (#316). Each candidate is opened at its newest known URL (its
- * queue item's). With `reportOnly`, the candidates are checked but nothing is marked (Kate, Q5).
+ * queue item's). With `reportOnly`, the candidates are checked but nothing is marked (Kate, Q5). With
+ * `writeStatus: false` (Sync Now, as the signed-in user, who can't write the status log) no status is written.
  *
  * @param {import('@supabase/supabase-js').SupabaseClient} supabase
  * @param {Set<string>} seenExternalIds
@@ -213,7 +214,7 @@ const goneEntry = (c, reason) => ({
  * @returns {Promise<{archived: number, warnings: number, errors: number, skipped: string|null,
  *   candidates: number, gone: Array<Object>, present: string[], opened: string[], statusChanges: Object[]}>}
  */
-export async function reconcileArchivedAppointments(supabase, seenExternalIds, startDate, endDate, { reportOnly = false } = {}) {
+export async function reconcileArchivedAppointments(supabase, seenExternalIds, startDate, endDate, { reportOnly = false, writeStatus = true } = {}) {
   const counts = { archived: 0, warnings: 0, errors: 0, skipped: null, candidates: 0, gone: [], present: [], opened: [], statusChanges: [] };
 
   let candidates;
@@ -272,7 +273,7 @@ export async function reconcileArchivedAppointments(supabase, seenExternalIds, s
         gone.push({ candidate, reason: CANCEL_REASONS[page.status], page });
         continue;
       }
-      if (!reportOnly) {
+      if (!reportOnly && writeStatus) {
         try {
           counts.statusChanges.push(...await applyBookingStatus(supabase, candidate.external_id, page.status, 'page', page.text));
         } catch (statusErr) {
@@ -306,9 +307,10 @@ export async function reconcileArchivedAppointments(supabase, seenExternalIds, s
 
   for (const [i, { candidate, reason, page }] of gone.entries()) {
     try {
-      if (page) counts.statusChanges.push(...await applyBookingStatus(supabase, candidate.external_id, page.status, 'page', page.text));
+      // Cancelled first: a failed cancel is undone and leaves the status as it was, for the next night
       counts.gone[i].dogs = await cancelBooking(supabase, candidate.external_id, reason);
       counts.archived++;
+      if (page && writeStatus) counts.statusChanges.push(...await applyBookingStatus(supabase, candidate.external_id, page.status, 'page', page.text));
     } catch (markErr) {
       syncError(`[Reconcile] ❌ Failed to cancel ${candidate.external_id}:`, markErr.message);
       counts.errors++;
@@ -383,7 +385,7 @@ export async function restoreArchivedBooking(supabase, externalId) {
 
 /**
  * After reconcile: open past requests that left the calendar, so a request declined or cancelled after
- * its stay is seen (#399; the Corky case). Candidates: bookings with a live boarding held as pending,
+ * its stay is seen (#399: the declined request that started it). Candidates: bookings with a live boarding held as pending,
  * unknown, declined or canceled, checked out in the last SWEEP_DAYS days (before now), with an active
  * sync row not checked in the last SWEEP_RECHECK_DAYS days, not seen on a page tonight and not opened by
  * reconcile tonight. The oldest check-out first, at most SWEEP_MAX, and none once `deadline` (ms) has
@@ -437,6 +439,8 @@ export async function sweepPastRequests(supabase, { seenIds, openedIds, now = ne
     return out;
   }
 
+  // 1. Open each page (stamping it), then 2. act: so removed pages can be capped like reconcile's
+  const read = [];
   for (const [i, candidate] of candidates.entries()) {
     if (out.opened.length >= max || Date.now() >= deadline) {
       out.backlog = candidates.length - i;
@@ -457,33 +461,45 @@ export async function sweepPastRequests(supabase, { seenIds, openedIds, now = ne
       out.errors++;
       out.stopped = `Past-request check stopped: ${candidate.external_id} couldn't be opened (${fetchErr.message})`;
       syncError(`[Sweep] ❌ ${out.stopped}`);
-      return out;
+      break;
     }
     if (verdict === 'unexpected') {
       out.stopped = `Past-request check stopped: unexpected answer (HTTP ${status}) for ${candidate.external_id}`;
       syncWarn(`[Sweep] ⚠️ ${out.stopped}`);
-      return out;
+      break;
     }
-
-    try {
-      const page = verdict === 'gone' ? null : readEventStatus(html);
-      if (page) out.changes.push(...await applyBookingStatus(supabase, candidate.external_id, page.status, 'sweep', page.text));
-      const reason = verdict === 'gone' ? CANCEL_REASONS.gone : CANCEL_REASONS[page.status];
-      if (reason) {
-        const entry = goneEntry(candidate, reason);
-        entry.dogs = await cancelBooking(supabase, candidate.external_id, reason);
-        out.cancelled.push(entry);
-      }
-    } catch (markErr) {
-      out.errors++;
-      syncError(`[Sweep] ❌ ${candidate.external_id}: ${markErr.message}`);
-    }
-    // Stamped even when a write failed: the status is written first, so the next look finds it again
+    read.push({ candidate, verdict, page: verdict === 'gone' ? null : readEventStatus(html) });
     const { error: stampErr } = await supabase
       .from('sync_appointments')
       .update({ status_checked_at: now.toISOString() })
       .eq('external_id', candidate.external_id);
     if (stampErr) syncWarn(`[Sweep] ⚠️ ${candidate.external_id}: its check time couldn't be saved (${stampErr.message}); it may be opened again tomorrow`);
+  }
+
+  // More removed pages than reconcile may cancel in a night: none of those is cancelled (ADR-010)
+  const goneCount = read.filter((r) => r.verdict === 'gone').length;
+  const tooManyGone = goneCount > MAX_ARCHIVES;
+  if (tooManyGone) {
+    const msg = `Past-request check: ${goneCount} bookings look removed (more than ${MAX_ARCHIVES}), none of those cancelled`;
+    out.stopped = out.stopped ? `${out.stopped}; ${msg}` : msg;
+    syncWarn(`[Sweep] ⚠️ ${msg}`);
+  }
+
+  for (const { candidate, verdict, page } of read) {
+    try {
+      if (verdict === 'gone' && tooManyGone) continue;
+      const reason = verdict === 'gone' ? CANCEL_REASONS.gone : CANCEL_REASONS[page.status];
+      // Cancelled first: a failed cancel is undone and leaves the status as it was, for the next night
+      if (reason) {
+        const entry = goneEntry(candidate, reason);
+        entry.dogs = await cancelBooking(supabase, candidate.external_id, reason);
+        out.cancelled.push(entry);
+      }
+      if (page) out.changes.push(...await applyBookingStatus(supabase, candidate.external_id, page.status, 'sweep', page.text));
+    } catch (markErr) {
+      out.errors++;
+      syncError(`[Sweep] ❌ ${candidate.external_id}: ${markErr.message}`);
+    }
   }
   syncLog(`[Sweep] Done: ${out.opened.length} opened, ${out.cancelled.length} cancelled, ${out.changes.length} status change(s), ${out.backlog} waiting`);
   return out;

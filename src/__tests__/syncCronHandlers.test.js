@@ -324,9 +324,9 @@ describe('REQ-109: cron-schedule', () => {
   });
 
   /** @requirements REQ-111 */
-  it('the schedule cron may run 60 s, so the sweep fits (#399)', () => {
+  it('the schedule cron may run 300 s, never less than Fluid compute\'s default, so the sweep fits (#399)', () => {
     const vercel = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
-    expect(vercel.functions['api/cron-schedule.js'].maxDuration).toBe(60);
+    expect(vercel.functions['api/cron-schedule.js'].maxDuration).toBe(300);
   });
 
   it('a removed-bookings alert that was not delivered makes the run a failure (REQ-652)', async () => {

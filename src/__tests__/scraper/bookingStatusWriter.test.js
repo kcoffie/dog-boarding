@@ -273,3 +273,77 @@ describe('startedRequests: a request still Requested on or after check-in', () =
     expect((await startedRequests(db, NOW)).map((r) => r.external_id)).toEqual(['BKGREQ09']);
   });
 });
+
+// Stryker survivors on the first build: each of these names a rule the tests above didn't pin
+describe('REQ-111: edges of the writer and the calendar codes', () => {
+  const failing = (table, op) => createFakeSupabase({ failOn: (t, o) => (t === table && o === op ? { message: 'db down' } : null) });
+
+  it('a booking\'s tenth dog (_p10) is written with the rest', async () => {
+    boarding('BKGEDG01', 'pending');
+    boarding('BKGEDG01_p10', 'pending');
+    await applyBookingStatus(db, 'BKGEDG01', 'completed', 'detail', 'Completed');
+    expect(statusOf('BKGEDG01_p10')).toBe('completed');
+  });
+
+  it('an old row with no status is read as confirmed: the calendar\'s Scheduled code logs nothing', async () => {
+    boarding('BKGEDG02', null);
+    await applyCalendarStatuses(db, [row('BKGEDG02', '2026-11-27', 1)]);
+    expect(log()).toEqual([]);
+  });
+
+  it('the boardings can\'t be read: the writer throws, naming the booking', async () => {
+    db = failing('boardings', 'select');
+    await expect(applyBookingStatus(db, 'BKGEDG03', 'declined', 'page', 'Declined')).rejects.toThrow("BKGEDG03's boardings couldn't be read: db down");
+  });
+
+  it('the change can\'t be logged: the writer throws', async () => {
+    db = failing('booking_status_changes', 'insert');
+    boarding('BKGEDG04', 'pending');
+    await expect(applyBookingStatus(db, 'BKGEDG04', 'declined', 'page', 'Declined')).rejects.toThrow("BKGEDG04's status change couldn't be logged: db down");
+  });
+
+  it('the calendar\'s boardings can\'t be read: it throws', async () => {
+    db = failing('boardings', 'select');
+    await expect(applyCalendarStatuses(db, [row('BKGEDG05', '2026-11-27', 6)])).rejects.toThrow("the boardings on the scanned days couldn't be read: db down");
+  });
+
+  it('rows given latest day first still cover the earliest day scanned', async () => {
+    boarding('BKGEDG06', 'pending', { arrival_datetime: '2026-11-20T10:00:00.000Z', departure_datetime: '2026-11-21T10:00:00.000Z' });
+    await applyCalendarStatuses(db, [row('BKGXXX99', '2026-11-28', 1), row('BKGEDG06', '2026-11-21', 6)]);
+    expect(statusOf('BKGEDG06')).toBe('completed');
+  });
+
+  it('a boarding on the scanned days with no calendar row of its own is left alone', async () => {
+    boarding('BKGEDG07', 'pending');
+    const out = await applyCalendarStatuses(db, [row('BKGOTHER', '2026-11-27', 6)]);
+    expect(statusOf('BKGEDG07')).toBe('pending');
+    expect(out).toEqual({ changes: [], conflicts: [], unknown: [], guard: null });
+  });
+
+  it('a known code is not listed as unknown', async () => {
+    boarding('BKGEDG08', 'pending');
+    expect((await applyCalendarStatuses(db, [row('BKGEDG08', '2026-11-27', 6)])).unknown).toEqual([]);
+  });
+
+  it('a two-dog booking with one dog cancelled still counts toward the guard through its live dog', async () => {
+    for (let i = 0; i < MAX_LEAVING_PAY + 1; i++) {
+      boarding(`BKGTWO0${i}`, 'confirmed', { cancelled_at: '2026-11-25T16:15:00Z' });
+      boarding(`BKGTWO0${i}_p1`, 'confirmed');
+    }
+    const out = await applyCalendarStatuses(db, Array.from({ length: MAX_LEAVING_PAY + 1 }, (_, i) => row(`BKGTWO0${i}`, '2026-11-27', 2)));
+    expect(out.guard).toEqual({ count: MAX_LEAVING_PAY + 1 });
+  });
+
+  it('started requests are listed by arrival, earliest first', async () => {
+    const NOW = new Date('2026-12-01T20:00:00Z');
+    boarding('BKGLATE1', 'pending', { arrival_datetime: '2026-11-30T10:00:00.000Z', departure_datetime: '2026-12-03T10:00:00.000Z' });
+    boarding('BKGEARL1', 'pending', { arrival_datetime: '2026-11-28T10:00:00.000Z', departure_datetime: '2026-12-03T10:00:00.000Z' });
+    boarding('BKGMIDL1', 'pending', { arrival_datetime: '2026-11-29T10:00:00.000Z', departure_datetime: '2026-12-03T10:00:00.000Z' });
+    expect((await startedRequests(db, NOW)).map((r) => r.external_id)).toEqual(['BKGEARL1', 'BKGMIDL1', 'BKGLATE1']);
+  });
+
+  it('started requests can\'t be read: it throws', async () => {
+    db = failing('boardings', 'select');
+    await expect(startedRequests(db, new Date('2026-12-01T20:00:00Z'))).rejects.toThrow("requests that have started couldn't be read: db down");
+  });
+});

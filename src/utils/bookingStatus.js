@@ -24,7 +24,8 @@ const BY_CODE = { 1: 'confirmed', 2: 'pending', 5: 'in_progress', 6: 'completed'
  */
 export function statusFromCode(code) {
   const n = Number(code);
-  if (code == null || code === '' || !Number.isInteger(n) || n === 0) return null;
+  // Number(null) and Number('') are 0, Number(undefined) is NaN: all say nothing
+  if (!Number.isInteger(n) || n === 0) return null;
   return BY_CODE[n] ?? 'unknown';
 }
 

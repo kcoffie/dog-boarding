@@ -623,8 +623,9 @@ describe('REQ-109 runScheduleSync', () => {
     const base = db.from.bind(db);
     const bounds = {};
     db.from = (table) => {
-      // No boardings: the #399 status steps (calendar codes, sweep, started requests) find nothing
-      if (table === 'boardings') {
+      // No boardings or status changes: the #399 status steps (calendar codes, sweep, started requests,
+      // detail changes) find nothing
+      if (table === 'boardings' || table === 'booking_status_changes') {
         const b = { select: () => b, eq: () => b, in: () => b, is: () => b, like: () => b, gte: () => b, lt: () => b, lte: () => b,
           then: (resolve) => resolve({ data: [], error: null }) };
         return b;

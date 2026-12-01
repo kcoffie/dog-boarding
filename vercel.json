@@ -61,7 +61,7 @@
   ],
   "functions": {
     "api/cron-schedule.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/ops-watch.js": {
       "maxDuration": 60

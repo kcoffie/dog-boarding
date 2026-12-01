@@ -741,7 +741,7 @@ function ratesForPet(externalData, pet, petCount) {
  * @returns {Promise<{dog: Object|null, boarding: Object|null, syncAppointment: Object|null, stats: Object, changeDetails: Object|null, notices: string[], skipped?: 'dateless_page'}>}
  */
 export async function mapAndSaveAppointment(externalData, options = {}) {
-  const { forceUpdate = false, supabase = getSupabaseClient(), schedulePetIds = [] } = options;
+  const { forceUpdate = false, supabase = getSupabaseClient(), schedulePetIds = [], writeStatus = true } = options;
 
   const stats = {
     dogCreated: false,
@@ -840,9 +840,9 @@ export async function mapAndSaveAppointment(externalData, options = {}) {
 
   // 2c. The page's status, through the one writer: every dog's boarding, each change logged (#399).
   // A new boarding was inserted with it already, so only a real change is written.
-  if (externalData.booking_status != null) {
-    await applyBookingStatus(supabase, bookingId, externalData.booking_status, 'detail', externalData.booking_status_text ?? null);
-  }
+  // (A page read with no status at all, null, writes nothing: the writer stops on null.) Sync Now passes
+  // writeStatus: false: it runs as the signed-in user, who can't write the status log.
+  if (writeStatus) await applyBookingStatus(supabase, bookingId, externalData.booking_status ?? null, 'detail', externalData.booking_status_text ?? null);
 
   // A boarding of this booking on a dog that isn't on its page now is left alone and reported
   if (resolved.length === pets.length) {

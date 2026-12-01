@@ -46,7 +46,7 @@ function matches(row, [op, field, value]) {
 }
 
 export function createFakeSupabase({ uniquePetId = true, failOn = () => null } = {}) {
-  const data = { dogs: [], boardings: [], sync_appointments: [], sync_queue: [], boarding_forms: [], booking_status_changes: [], daytime_appointments: [] };
+  const data = { dogs: [], boardings: [], sync_appointments: [], sync_queue: [], boarding_forms: [], booking_status_changes: [], daytime_appointments: [], sync_settings: [] };
   const hooks = { beforeUpdate: null, beforeInsert: null };
   let nextId = 0;
 

@@ -11,7 +11,6 @@ import { fetchAllSchedulePages } from './schedule.js';
 import { fetchAppointmentDetails, nameFromTitle } from './extraction.js';
 import { DetailRedirected } from './redirects.js';
 import { mapAndSaveAppointment } from './mapping.js';
-import { applyBookingStatus } from './bookingStatus.js';
 import { reconcileArchivedAppointments } from './reconcile.js';
 import { fetchAndStoreBoardingForm, formJobPetMatches } from './forms.js';
 import { dequeueOne, markDone, markFailed, requeueForRestore } from './syncQueue.js';
@@ -367,14 +366,6 @@ export async function runSync(options = {}) {
         );
         if (shouldSkip) {
           syncLog(`[Sync] ⏭️ Skipping ${appt.id} — ${skipReason}`);
-          // A saved booking now declined or cancelled on the site: its boardings learn it (#399)
-          if (skipReason.startsWith('booking_status')) {
-            try {
-              await applyBookingStatus(supabase, appt.id, details.booking_status, 'detail', details.booking_status_text ?? null);
-            } catch (statusErr) {
-              syncError(`[Sync] ❌ ${appt.id}: ${statusErr.message}`);
-            }
-          }
           result.appointmentsSkipped++;
           continue;
         }
@@ -401,7 +392,9 @@ export async function runSync(options = {}) {
 
         // Map and save
         const saveStart = Date.now();
-        const saveResult = await mapAndSaveAppointment(details, { supabase, schedulePetIds: appt.petIds ?? [] });
+        // Sync Now runs as the signed-in user, who can't write the status log (RLS): the nightly run records
+        // status changes (#399, writeStatus: false)
+        const saveResult = await mapAndSaveAppointment(details, { supabase, schedulePetIds: appt.petIds ?? [], writeStatus: false });
         const saveDuration = Date.now() - saveStart;
         if (saveResult.skipped) {
           syncWarn(`[Sync] ⏭️ Skipping ${appt.id}: ${saveResult.skipped}, nothing written`);
@@ -479,7 +472,7 @@ export async function runSync(options = {}) {
       const reconcileStart = new Date(startDate ? siteMidnight(startDate) : siteNow());
       const reconcileEnd = endDate ? new Date(siteMidnight(endDate)) : endDate;
       const reconcileResult = await reconcileArchivedAppointments(
-        supabase, seenExternalIds, reconcileStart, reconcileEnd
+        supabase, seenExternalIds, reconcileStart, reconcileEnd, { writeStatus: false }
       );
       result.appointmentsArchived = reconcileResult.archived;
       if (reconcileResult.skipped) {
