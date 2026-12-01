@@ -1,6 +1,6 @@
 # #399 design note: a booking's status on the booking site decides whether it counts
 
-**Status:** architect: proceed with changes (2026-12-01); all 13 findings folded in below. Kate's decisions on #399 (2026-12-01) are folded in; two questions remain for her (end of note). Not built.
+**Status:** architect: proceed with changes (2026-12-01); all 13 findings folded in below. Kate's decisions on #399 (2026-12-01) are folded in; her answers to the last two questions are at the end. Not built.
 
 ## Problem
 The app reads a booking's page once and then trusts what it read. Bookings start on the booking site as requests, and a request ends as a stay or is declined. The app misses both endings:
@@ -12,7 +12,7 @@ The app reads a booking's page once and then trusts what it read. Bookings start
 5. **The removed-booking check doesn't read the page it opens.** Reconcile opens a booking that left the calendar; a redirect cancels it, but a page that opens is only reported ("its page still opens", `src/lib/scraper/reconcile.js:198`), though the response already holds the status. Once its stay leaves the two-week window, nothing looks at it again.
 
 Kate's decisions (2026-12-01, on #399):
-- Requests don't count in pay. Confirmed and completed stays count; requested, declined and cancelled don't. An unknown status sends an alert and doesn't count.
+- Requests don't count in pay. Confirmed, in-progress and completed stays count; requested, declined and cancelled don't. An unknown status sends an alert and doesn't count.
 - Requests stay on the roster, marked "(?)" as today (a request can become a real stay: `C63QhQEZ` was still a request the day before it arrived).
 - Record every status change, so the request lifecycle can be learned from real data.
 - Booking site = source of truth: the sync fixes the data, never a hand edit.
@@ -104,3 +104,7 @@ No new secret or service. The new table holds booking IDs and statuses only (no 
 ## Questions for Kate
 1. **In progress counts?** The site shows "in progress" (code 5) during a stay. Recommended: it counts, like confirmed and completed (otherwise every current stay would leave pay while the dog is there).
 2. **Report-only first night?** As with #316 (ADR-010), the first night could only report what it would change, then apply from the second night. Recommended: **no**. The backfill is checked before the merge, and the first night's only cancel is `C63QhLyg`, which you've confirmed is declined.
+
+## Kate's answers (2026-12-01)
+1. In progress counts: **yes**.
+2. Report-only first night: **no**; changes apply from the first night.
