@@ -546,6 +546,26 @@ describe('booking_status extraction', () => {
     expect(data.booking_status).toBe('pending');
   });
 
+  // #399: the texts read on the site's pages 2026-12-01, mapped in one place (REQ-111)
+  const withStatus = (text) => mockPendingRequestPage.replace('<div class="field-value">Request</div>', `<div class="field-value">${text}</div>`);
+
+  it('returns "declined" for a Declined request, with the site\'s own words (#399)', () => {
+    const data = parseAppointmentPage(withStatus('Declined'));
+    expect([data.booking_status, data.booking_status_text]).toEqual(['declined', 'Declined']);
+  });
+
+  it('returns "completed" for a Completed stay, not "confirmed" (#399)', () => {
+    expect(parseAppointmentPage(withStatus('Completed')).booking_status).toBe('completed');
+  });
+
+  it('returns "unknown" for status text nobody has seen, not "confirmed" (#399)', () => {
+    expect(parseAppointmentPage(withStatus('On hold')).booking_status).toBe('unknown');
+  });
+
+  it('a confirmed booking has no status text (#399)', () => {
+    expect(parseAppointmentPage(mockAppointmentPage).booking_status_text).toBeNull();
+  });
+
   it('still extracts dates and service type from a canceled-request page', () => {
     const data = parseAppointmentPage(mockRequestCanceledPage);
     expect(data.booking_status).toBe('canceled');

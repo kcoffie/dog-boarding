@@ -35,6 +35,7 @@ import {
   computeImageHeight,
   buildLayout,
   buildChangedDogs,
+  isUnconfirmedRow,
 } from '../../api/roster-image.js';
 
 // ---------------------------------------------------------------------------
@@ -481,5 +482,19 @@ describe('N-1: no-snapshot fallback', () => {
     const changedDogs = buildChangedDogs(null, data.workers);
     const element = buildLayout(data, null, '7am', changedDogs);
     expect(JSON.stringify(element)).toContain('Benny');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// isUnconfirmedRow (#399): which weekend rows get "(?)"
+// ---------------------------------------------------------------------------
+
+/** @requirements REQ-111 */
+describe('REQ-111: the weekend roster marks a stay that does not count in pay', () => {
+  it('a request is marked', () => expect(isUnconfirmedRow({ booking_status: 'pending' })).toBe(true));
+  it('a status the app does not know is marked', () => expect(isUnconfirmedRow({ booking_status: 'unknown' })).toBe(true));
+  it('a confirmed, in-progress or completed stay is not', () => {
+    expect([isUnconfirmedRow({ booking_status: 'confirmed' }), isUnconfirmedRow({ booking_status: 'in_progress' }), isUnconfirmedRow({ booking_status: 'completed' })])
+      .toEqual([false, false, false]);
   });
 });

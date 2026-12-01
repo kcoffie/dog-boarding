@@ -17,7 +17,7 @@
  *
  * Runs on Node.js runtime (NOT edge) so process.env is available.
  *
- * @requirements REQ-109, REQ-657
+ * @requirements REQ-109, REQ-657, REQ-111
  */
 
 import { createClient } from '@supabase/supabase-js';
@@ -99,6 +99,12 @@ export default async function handler(req, res) {
           errors: rec.errors,
           alertDelivered: rec.alertDelivered,
         },
+        // #399: what the status steps did (counts only)
+        ...(rec.status ? {
+          statusChanges: rec.status.changes.length,
+          sweepOpened: rec.status.sweep.opened.length,
+          statusGuardTripped: rec.status.guard !== null,
+        } : {}),
       } : {}),
     }, errors.length > 0 ? errors.join('; ') : null);
 

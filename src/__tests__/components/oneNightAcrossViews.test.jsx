@@ -175,10 +175,33 @@ describe('REQ-036: every view shows the same night (3 dogs, $140, $91)', () => {
     useData.mockReturnValue(data({ boardings: [...boardings, cancelledArrival] }));
     render(<CalendarPage />);
     fireEvent.click(dayCell('23'));
-    // Birch, Cedar and Elm's day visit arrive on the 23rd; the cancelled Dogwood doesn't
+    // Birch, Cedar, Elm's day visit and Gum (status unknown) arrive on the 23rd; the cancelled Dogwood doesn't.
+    // The Calendar is the schedule: a live stay that isn't counted in pay (#399) is still listed
     const arriving = screen.getAllByRole('heading', { level: 4 }).find(h => h.textContent.trim().startsWith('Arriving'));
-    expect(arriving.textContent.trim()).toBe('Arriving (3)');
+    expect(arriving.textContent.trim()).toBe('Arriving (4)');
     expect(screen.queryByText('Dogwood Test')).not.toBeInTheDocument();
+  });
+
+  /** @requirements REQ-111 */
+  it('Dashboard: a request is drawn as a hollow box titled "Not confirmed: not counted in pay" (#399)', () => {
+    render(<BrowserRouter><BoardingMatrix startDate={NIGHT} days={1} /></BrowserRouter>);
+    const firRow = screen.getAllByRole('row').find(r => r.textContent.startsWith('FFir'));
+    expect(firRow.querySelector('[title="Not confirmed: not counted in pay"]')).not.toBeNull();
+  });
+
+  /** @requirements REQ-111 */
+  it('Dashboard: an unknown status is drawn hollow too, and a confirmed stay is not (#399)', () => {
+    render(<BrowserRouter><BoardingMatrix startDate={NIGHT} days={1} /></BrowserRouter>);
+    const row = (name) => screen.getAllByRole('row').find(r => r.textContent.startsWith(name));
+    expect(row('GGum').querySelector('[title="Not confirmed: not counted in pay"]')).not.toBeNull();
+    expect(row('AAlder').querySelector('[title="Overnight"]')).not.toBeNull();
+  });
+
+  /** @requirements REQ-111 */
+  it("Dogs page: a request's stay is $0.00 (#399)", () => {
+    render(<BrowserRouter><DogsPage /></BrowserRouter>);
+    const firRow = screen.getAllByRole('row').find(r => r.textContent.includes('Fir Test') && /Current|Upcoming|Past/.test(r.textContent));
+    expect(firRow.lastElementChild.textContent).toBe('$0.00');
   });
 
   it('Dogs page has no Edit or Delete for a boarding (the booking site is the source of truth)', () => {

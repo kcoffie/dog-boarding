@@ -182,7 +182,9 @@ export async function queryBoarders(supabase, dateStr) {
   const boarders = [];
   for (const row of (data || [])) {
     // cancelled_at: reconciliation found it gone from the booking site (#322)
-    if (row.booking_status === 'cancelled' || row.cancelled_at) continue;
+    // A declined or cancelled request is never a boarder, even before the nightly check cancels it (#399).
+    // ('cancelled' was a spelling nothing writes; the sync writes 'canceled'.)
+    if (row.cancelled_at || row.booking_status === 'canceled' || row.booking_status === 'declined') continue;
     const name = row.dogs?.name;
     if (name && !seen.has(name)) {
       seen.add(name);

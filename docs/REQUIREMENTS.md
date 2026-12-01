@@ -21,7 +21,7 @@
 | v1.2    | CSV import & past boardings    | Complete    |
 | v1.3    | Authentication & invite system | Complete    |
 | v2.0    | External data sync             | Complete (REQ-100–109)    |
-| v2.1    | Bug fixes & parse degradation  | Complete (REQ-110)        |
+| v2.1    | Bug fixes & parse degradation  | Complete (REQ-110); REQ-111 added with #399 |
 | v2.2    | Revenue intelligence           | Complete (REQ-200–203)    |
 | v2.3    | Data quality & UX polish       | Complete (REQ-300–306)    |
 | v2.4    | Reporting & observability      | Complete (REQ-400–402)    |
@@ -393,6 +393,7 @@ Every view that counts a night's dogs or money gets them from one function (`nig
 - The Dashboard's rate column shows the booking's price for the dog's stays with a night in range, or a range ("$40–60") when they differ (Kate, 2026-10-26); a day visit doesn't change it. The phone list shows each dog's rate for that night
 - A boarding's gross on the Dogs page is its nights × the same rate; a cancelled boarding shows as Cancelled at $0
 - The Calendar leaves cancelled boardings out entirely (day cells, Arriving/Staying/Departing, print view), not only out of its totals
+- **#399 (REQ-111):** a request, a declined request or an unknown status has no night in any view's count or money either (`countedBoardings`); the Calendar still lists live ones
 - The app can't add, edit or delete a boarding by hand (REQ-020 to REQ-023 removed), nor a dog (REQ-010 to REQ-013 removed, #351; deleting a dog used to delete its boardings)
 - Out of scope: the Revenue view (it shows the billed amount per booking, REQ-202) and the roster image (server side)
 
@@ -762,6 +763,7 @@ and archived so it doesn't appear as an active boarding.
 - **A cancelled booking back on the booking site is restored on proof:** when a page shows its ID again it's re-queued (`meta.restore`); after its page is read as a booking and saved, its boardings' `cancelled_at` / `cancellation_reason` are cleared and it's active again. A redirect leaves it cancelled; if one of its dogs already has another live boarding over those dates, it stays cancelled and Kate is told. Sync Now re-queues it the same way (it used to skip archived bookings forever)
 - One Telegram alert per night with anything to say (job `sync-reconcile`, watched by ops-watch): each booking cancelled ("would cancel" the first night), each re-read, live pages missing from the schedule, any stop or error. A quiet night sends nothing. A restore or a blocked restore is told in the detail run's `sync-detail` alert
 - The `schedule` row's `cron_health` result carries `reconcile` (mode, candidates, present, gone, archived, restores, skipped, errors, alertDelivered); an undelivered alert makes the run a failure
+- **#399 (REQ-111):** a candidate whose page opens is read for its status: declined or cancelled is cancelled like a removed booking (reason `declined_on_site` / `request_canceled_on_site`), any other status is written; a past-request sweep follows reconcile
 
 **Tests:** `src/__tests__/scraper/reconcile.test.js`; #316: `src/__tests__/scraper/removedBookings.test.js`, `src/__tests__/scraper/restoreDetail.test.js`, `src/__tests__/scraper/runSyncSafety.test.js`, `src/__tests__/scraper/syncRunner.test.js`, `src/__tests__/syncCronHandlers.test.js`; #322: `src/__tests__/utils/calculations.test.js`, `src/__tests__/pictureOfDay.test.js`, `src/__tests__/rosterImage.test.js`, `src/pages/PayrollPage.test.jsx`, `src/components/EmployeeTotals.test.jsx`, `src/components/SummaryCards.test.jsx`, `src/__tests__/pages/RevenueView.test.jsx`
 
@@ -896,6 +898,28 @@ would notice bad data before we do.
 - Does not fire on syncs with 0 detail fetches (e.g., all appointments unchanged)
 
 **Tests:** `src/__tests__/scraper/sync.test.js`
+
+---
+
+### REQ-111: A Booking's Status on the Booking Site Decides Whether It Counts
+**Added:** v6.x (#399) | **Status:** Complete
+
+Bookings start on the booking site as requests; a request ends as a stay or is declined. The app used to read a booking's status once and never learn it changed, and counted requests in pay. Design note: `docs/specs/399-booking-status-design-note.md`. ADR-013.
+
+**Acceptance Criteria:**
+- **Seven statuses** (`src/utils/bookingStatus.js`): `confirmed`, `in_progress`, `completed`, `pending` (a request), `declined`, `canceled`, `unknown`. Calendar `data-status` codes: 1 → confirmed, 2 → pending, 5 → in progress, 6 → completed; blank or 0 says nothing and is never written; any other number → unknown. Page `.event-status` text, first match wins: "cancel" → canceled, "declin" → declined, "complet" → completed, "progress" → in progress, "request" → pending, other text → unknown; no status block → confirmed
+- **Only confirmed, in-progress and completed stays count** in nights and money (Kate, 2026-12-01); an old row with no status counts as confirmed. Every view that prices nights reads boardings through `countedBoardings` (guard test): Dashboard, phone view, Summary cards, Employee Totals, Payroll, Calendar totals, Revenue, the Dogs page's gross ($0 for a stay that doesn't count)
+- **Requests stay on the rosters**, marked as not confirmed: a hollow box titled "Not confirmed: not counted in pay" on the matrix and "(?)" on the weekend roster, for any status that doesn't count (unknown too). The Calendar still lists them (it's the schedule). The morning boarders list leaves out a declined or cancelled request
+- **One writer** (`applyBookingStatus`, `src/lib/scraper/bookingStatus.js`; guard test): writes every dog's boarding of the booking and logs each real change in `booking_status_changes` (old, new, source `calendar`/`page`/`sweep`/`detail`/`backfill`, the site's code or text). A page with no status block never moves `in_progress` or `completed` back to `confirmed`; the calendar's own code may
+- **Nightly scan (`cron-schedule` only):** applies each booking's calendar code from that night's pages. A booking shown with two different codes in one scan is left alone and reported. If more than 5 bookings would leave pay in one night, none of those moves is applied and Kate is told; other moves still are
+- **Reconcile reads the page it opens** (REQ-108): declined → every dog's boarding cancelled with reason `declined_on_site`, "Request canceled" → `request_canceled_on_site`, and the sync row archived (counted within the 3-a-night limit); any other status is written; only a confirmed page is still reported as "page still opens"
+- **Past-request sweep** (after reconcile, same run): bookings with a live boarding held as pending, unknown, declined or canceled, checked out in the last 35 days, not seen or opened tonight, not checked in the last 3 days. Oldest check-out first, at most 5 a night, none after 180 s of the run; the rest wait and the alert says how many. Declined/cancelled → cancelled as above; a redirect to /schedule → cancelled as removed, but more than 3 of those in one night cancels none of them (as reconcile, ADR-010); any other status written. Every cancel happens before its status is written, so a failed cancel leaves the status as it was. Each opened booking is stamped `status_checked_at`. An unexpected answer stops the sweep only; a 429/403 stops the run
+- **Every server-side detail read** (detail cron, Integration Check drain) writes the page's status through the writer; a re-read skipped as declined or cancelled still writes it. **Sync Now writes no status** (it runs as the signed-in user, who can't write the log; the nightly run records it). A first read of a declined request saves nothing (as for a cancelled one)
+- **Alert** (the nightly `sync-reconcile` message; a quiet night still sends nothing; a 429 or any error in the sweep still sends it, then ends the run): stays now counted / no longer counted in pay (including detail reads' changes from the last 24 h), unknown statuses, code conflicts, the mass-change guard, bookings cancelled by the sweep, the sweep's backlog, stop and errors, and each night a request whose stay has started but is still Requested ("not counted in pay until the site shows it in progress or completed"), with a final line 35 days after check-out ("never confirmed on the site: left out of pay")
+- The `schedule` row's `cron_health` result carries `statusChanges`, `sweepOpened`, `statusGuardTripped`. `api/cron-schedule.js` may run 300 s (Fluid compute's default, made explicit)
+- **Migration 033:** `booking_status_changes` (RLS on, no policies: service role only), `sync_appointments.status_checked_at`, a one-time backfill from the stored calendar codes (live `pending` boardings whose latest scan shows exactly one code of 1, 5 or 6, logged as `backfill`), then a CHECK on `boardings.booking_status` (the seven, or null). Check script `supabase/checks/033_booking_status_check.sql`
+
+**Tests:** `src/utils/bookingStatus.test.js`, `src/__tests__/scraper/bookingStatusWriter.test.js`, `src/__tests__/scraper/statusReconcile.test.js`, `src/__tests__/scraper/detailStatus.test.js`, `src/__tests__/bookingStatusGuard.test.js`, `src/__tests__/bookingStatusMigration.test.js`, `src/__tests__/scraper/nightlyStatusWiring.test.js`, `src/__tests__/scraper/runSyncSafety.test.js`, `src/__tests__/components/oneNightAcrossViews.test.jsx`, `src/utils/calculations.test.js`, `src/__tests__/pages/RevenueView.test.jsx`, `src/__tests__/rosterImage.test.js`, `src/__tests__/pictureOfDay.test.js`, `src/__tests__/syncCronHandlers.test.js`, `src/__tests__/scraper/extraction.test.js`, `src/__tests__/scraper/appointmentFilter.test.js`
 
 ---
 

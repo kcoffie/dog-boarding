@@ -155,3 +155,19 @@ describe('REQ-202: RevenueView', () => {
     });
   });
 });
+
+/** @requirements REQ-111 */
+describe('REQ-111: Revenue leaves out stays that don\'t count in pay (#399)', () => {
+  it('a request starting in the range is not listed; a confirmed one is', () => {
+    useData.mockReturnValue({
+      dogs: mockDogs,
+      boardings: [
+        { id: 'b1', dogId: '1', arrivalDateTime: '2025-01-16T14:00:00Z', departureDateTime: '2025-01-18T10:00:00Z', bookingStatus: 'pending' },
+        { id: 'b2', dogId: '2', arrivalDateTime: '2025-01-16T14:00:00Z', departureDateTime: '2025-01-18T10:00:00Z', bookingStatus: 'confirmed' },
+      ],
+    });
+    render(<RevenueView startDate={START_DATE} days={7} />);
+    expect(screen.queryByText('Luna')).not.toBeInTheDocument();
+    expect(screen.getByText('Cooper')).toBeInTheDocument();
+  });
+});

@@ -9,6 +9,7 @@ import { detectChangesSync } from './changeDetection.js';
 import { mappingLogger } from './logger.js';
 import { enqueue } from './syncQueue.js';
 import { siteDate, siteNow } from '../../utils/siteClock.js';
+import { applyBookingStatus } from './bookingStatus.js';
 
 /**
  * Identify night and day line items from a pricing result.
@@ -506,7 +507,7 @@ export async function upsertBoarding(supabase, boardingData) {
     if ('day_rate'      in boardingData) updateFields.day_rate      = boardingData.day_rate;
     if (boardingData.arrival_ampm   != null) updateFields.arrival_ampm   = boardingData.arrival_ampm;
     if (boardingData.departure_ampm != null) updateFields.departure_ampm = boardingData.departure_ampm;
-    if (boardingData.booking_status != null) updateFields.booking_status = boardingData.booking_status;
+    // booking_status is written only by applyBookingStatus, which logs the change (#399)
     mappingLogger.log(
       `[Mapping] Updating boarding ${existing.id} (${boardingData.external_id}) —`,
       `billed=$${updateFields.billed_amount ?? 'null'},`,
@@ -740,7 +741,7 @@ function ratesForPet(externalData, pet, petCount) {
  * @returns {Promise<{dog: Object|null, boarding: Object|null, syncAppointment: Object|null, stats: Object, changeDetails: Object|null, notices: string[], skipped?: 'dateless_page'}>}
  */
 export async function mapAndSaveAppointment(externalData, options = {}) {
-  const { forceUpdate = false, supabase = getSupabaseClient(), schedulePetIds = [] } = options;
+  const { forceUpdate = false, supabase = getSupabaseClient(), schedulePetIds = [], writeStatus = true } = options;
 
   const stats = {
     dogCreated: false,
@@ -836,6 +837,12 @@ export async function mapAndSaveAppointment(externalData, options = {}) {
     if (pet?.id) await enqueueFormJob(supabase, boarding, pet.id, pet.name);
     else mappingLogger.log(`[Mapping] ⏭️ Form fetch skipped for boarding ${boarding.id} — no pet ID`);
   }
+
+  // 2c. The page's status, through the one writer: every dog's boarding, each change logged (#399).
+  // A new boarding was inserted with it already, so only a real change is written.
+  // (A page read with no status at all, null, writes nothing: the writer stops on null.) Sync Now passes
+  // writeStatus: false: it runs as the signed-in user, who can't write the status log.
+  if (writeStatus) await applyBookingStatus(supabase, bookingId, externalData.booking_status ?? null, 'detail', externalData.booking_status_text ?? null);
 
   // A boarding of this booking on a dog that isn't on its page now is left alone and reported
   if (resolved.length === pets.length) {

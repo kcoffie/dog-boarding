@@ -392,7 +392,9 @@ export async function runSync(options = {}) {
 
         // Map and save
         const saveStart = Date.now();
-        const saveResult = await mapAndSaveAppointment(details, { supabase, schedulePetIds: appt.petIds ?? [] });
+        // Sync Now runs as the signed-in user, who can't write the status log (RLS): the nightly run records
+        // status changes (#399, writeStatus: false)
+        const saveResult = await mapAndSaveAppointment(details, { supabase, schedulePetIds: appt.petIds ?? [], writeStatus: false });
         const saveDuration = Date.now() - saveStart;
         if (saveResult.skipped) {
           syncWarn(`[Sync] ⏭️ Skipping ${appt.id}: ${saveResult.skipped}, nothing written`);
@@ -470,7 +472,7 @@ export async function runSync(options = {}) {
       const reconcileStart = new Date(startDate ? siteMidnight(startDate) : siteNow());
       const reconcileEnd = endDate ? new Date(siteMidnight(endDate)) : endDate;
       const reconcileResult = await reconcileArchivedAppointments(
-        supabase, seenExternalIds, reconcileStart, reconcileEnd
+        supabase, seenExternalIds, reconcileStart, reconcileEnd, { writeStatus: false }
       );
       result.appointmentsArchived = reconcileResult.archived;
       if (reconcileResult.skipped) {

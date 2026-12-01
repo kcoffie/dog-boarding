@@ -29,6 +29,7 @@ import { dirname, join } from 'path';
 import { getPictureOfDay, parseDateParam } from '../src/lib/pictureOfDay.js';
 import { decodeEntities } from '../src/lib/htmlUtils.js';
 import { formatSiteDate, bookingTime, timeStatus, siteNow } from '../src/utils/siteClock.js';
+import { countsForPay } from '../src/utils/bookingStatus.js';
 
 export const config = { runtime: 'nodejs' };
 
@@ -759,6 +760,15 @@ export function weekendRowTime(boarding, datetimeField) {
   return formatWeekendDatetime(boarding[datetimeField], boarding[ampmField]);
 }
 
+/**
+ * A weekend roster row is marked "(?)" when its stay doesn't count in pay: a request, or a status the
+ * app doesn't know (#399). Requests stay on the roster (Kate, 2026-12-01): one can become a real stay.
+ * @requirements REQ-111
+ */
+export function isUnconfirmedRow(boarding) {
+  return !countsForPay(boarding.booking_status);
+}
+
 function weekendBoardingRow(boarding, datetimeField) {
   const nightCount = Math.round(
     Math.abs(new Date(boarding.departure_datetime) - new Date(boarding.arrival_datetime))
@@ -767,7 +777,7 @@ function weekendBoardingRow(boarding, datetimeField) {
   const nameStr = decodeEntities(boarding.dog_name);
   const clientStr = lastName(decodeEntities(boarding.client_name));
   const label = clientStr ? `${nameStr} (${clientStr})` : nameStr;
-  const isPending = boarding.booking_status === 'pending';
+  const isPending = isUnconfirmedRow(boarding);
   const labelSuffix = isPending ? ' (?)' : '';
   const textColor = isPending ? '#6366f1' : COLORS.unchanged; // indigo for pending
 

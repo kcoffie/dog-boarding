@@ -7,7 +7,7 @@
  *
  * Filters applied in order:
  *   1. Title / service_type — nonBoardingPatterns from config
- *   2. booking_status       — skip 'canceled' booking requests
+ *   2. booking_status       — skip 'canceled' and 'declined' booking requests (#399)
  *   3. Pricing              — skip when all line items are day services
  *   4. Same-day duration    — skip appointments shorter than MIN_BOARDING_HOURS
  *   5. Date-overlap         — skip boardings outside the requested window (browser sync only)
@@ -56,8 +56,9 @@ export function applyDetailFilters(details, scheduleTitle, {
   // ── 2. Cancelled booking requests ─────────────────────────────────────────
   // booking_status='canceled' means the client submitted a request that was
   // never confirmed. These are not real boardings.
-  if (details.booking_status === 'canceled') {
-    return { skip: true, reason: 'booking_status: canceled' };
+  // A declined request isn't a boarding either (#399)
+  if (details.booking_status === 'canceled' || details.booking_status === 'declined') {
+    return { skip: true, reason: `booking_status: ${details.booking_status}` };
   }
 
   // ── 3. Pricing ────────────────────────────────────────────────────────────

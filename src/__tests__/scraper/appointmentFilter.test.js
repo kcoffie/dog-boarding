@@ -133,6 +133,23 @@ describe('booking_status filter', () => {
     expect(applyDetailFilters(validBoarding({ booking_status: 'confirmed' }), null).skip).toBe(false);
   });
 
+  /** @requirements REQ-111 */
+  it('skips declined requests, saying so (#399)', () => {
+    expect(applyDetailFilters(validBoarding({ booking_status: 'declined' }), null)).toEqual({ skip: true, reason: 'booking_status: declined' });
+  });
+
+  /** @requirements REQ-111 */
+  it('the canceled reason names its status (#399)', () => {
+    expect(applyDetailFilters(validBoarding({ booking_status: 'canceled' }), null).reason).toBe('booking_status: canceled');
+  });
+
+  /** @requirements REQ-111 */
+  it('passes requests, completed and in-progress stays: they are saved, and pay decides what counts (#399)', () => {
+    for (const status of ['pending', 'completed', 'in_progress', 'unknown']) {
+      expect(applyDetailFilters(validBoarding({ booking_status: status }), null).skip).toBe(false);
+    }
+  });
+
   it('passes when booking_status is absent', () => {
     expect(applyDetailFilters(validBoarding({ booking_status: null }), null).skip).toBe(false);
   });

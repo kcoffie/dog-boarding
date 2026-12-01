@@ -6,6 +6,7 @@
 import { SCRAPER_CONFIG } from './config.js';
 import { authenticatedFetch } from './auth.js';
 import { classifyRedirect, DetailRedirected, SESSION_EXPIRED_MESSAGE } from './redirects.js';
+import { readEventStatus } from './bookingStatus.js';
 
 /**
  * Parse check-in and check-out dates from a service_type string.
@@ -116,13 +117,17 @@ export function parseAppointmentPage(html, sourceUrl = '') {
       `priced pet IDs ${pricing?.ratesByPet ? Object.keys(pricing.ratesByPet).join(',') || 'none' : 'no pricing'}`);
   }
 
+  const eventStatus = readEventStatus(html);
+
   return {
     source_url: sourceUrl,
 
     // Appointment info
     service_type: serviceType,
     status: extractText(html, SCRAPER_CONFIG.selectors.status),
-    booking_status: extractEventStatus(html),
+    // The page's status block, mapped in one place (#399, src/utils/bookingStatus.js)
+    booking_status: eventStatus.status,
+    booking_status_text: eventStatus.text,
     scheduled_check_in: null,
     scheduled_check_out: null,
     check_in_datetime: checkInDatetime,
@@ -304,26 +309,6 @@ function extractAddressFromDataAttr(html) {
 function extractDuration(html) {
   const match = html.match(/class="scheduled-duration"[^>]*>\(Scheduled:\s*([^)]+)\)/);
   return match ? match[1].trim() : null;
-}
-
-/**
- * Extract booking status from the .event-status block on the detail page.
- *
- * The external site renders an .event-status div only for non-confirmed appointments:
- *   <div class="event-status"><div class="field-value">Request canceled</div></div>
- *
- * Returns:
- *   'canceled' — status text contains "cancel" (request was never confirmed)
- *   'pending'  — status text contains "request" but not "cancel" (awaiting confirmation)
- *   'confirmed' — no .event-status div present (normal confirmed booking)
- */
-function extractEventStatus(html) {
-  const match = html.match(/class="event-status">\s*<div[^>]*>\s*([^<]+?)\s*<\/div>/i);
-  if (!match) return 'confirmed';
-  const text = match[1].trim();
-  if (/cancel/i.test(text)) return 'canceled';
-  if (/request/i.test(text)) return 'pending';
-  return 'confirmed';
 }
 
 /**
