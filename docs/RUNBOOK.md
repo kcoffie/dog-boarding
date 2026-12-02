@@ -8,7 +8,9 @@
 
 ## Quick health check
 
-Run these SQL queries in the Supabase dashboard to get a full system status in 30 seconds:
+**One command (#403, REQ-662):** `npm run check:daily` (add `--all` to list info and pass lines). It reads production read-only and prints a `fail` / `warn` / `info` / `pass` line per check: rosters due so far today, nightly jobs, the schedule run's guards, the booking-site session, the queue, the latest Integration Check, sync-reconcile reports, alerts in the last 26 h, same-dog overlaps, missing rates, requests, status changes and live payments. A warning still open after 48 h becomes a `fail`. It exits 1 on any `fail`, and appends each run to `notes/checks/history.jsonl` (private notes) or `out/check-daily-history.jsonl`. Not yet scheduled. Production deploy: `npm run check:deploy`.
+
+By hand, run these SQL queries in the Supabase dashboard to get a full system status in 30 seconds:
 
 ```sql
 -- 1. Cron pipeline — did the overnight sync run?
