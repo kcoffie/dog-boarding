@@ -15,7 +15,8 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS } from '../src/lib/dailyCheck.js';
 
 const url = process.env.VITE_SUPABASE_URL;
@@ -26,7 +27,9 @@ if (!url || !key) {
 }
 const db = createClient(url, key);
 const showAll = process.argv.includes('--all');
-const HISTORY = existsSync('notes') ? 'notes/checks/history.jsonl' : 'out/check-daily-history.jsonl';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const HISTORY = existsSync(join(ROOT, 'notes')) ? join(ROOT, 'notes/checks/history.jsonl') : join(ROOT, 'out/check-daily-history.jsonl');
+const PAGE = 1000; // Supabase's most rows per answer
 
 function must({ data, error, count }, what) {
   if (error) throw new Error(`${what}: ${error.message}`);
@@ -36,7 +39,12 @@ function must({ data, error, count }, what) {
 function lastRun() {
   if (!existsSync(HISTORY)) return null;
   const lines = readFileSync(HISTORY, 'utf8').trim().split('\n').filter(Boolean);
-  return lines.length ? JSON.parse(lines.at(-1)) : null;
+  if (!lines.length) return null;
+  try {
+    return JSON.parse(lines.at(-1));
+  } catch (err) {
+    throw new Error(`the last line of ${HISTORY} isn't valid JSON (${err.message}): fix or remove it`, { cause: err });
+  }
 }
 
 async function snapshot(now, previous) {
@@ -51,12 +59,18 @@ async function snapshot(now, previous) {
     queue[s] = must(await db.from('sync_queue').select('id', { count: 'exact', head: true }).eq('status', s), `sync_queue ${s}`);
   }
   const messages = must(await db.from('message_log').select('sent_at, job_name, content').gte('sent_at', since).order('sent_at'), 'message_log');
-  const boardings = must(await db.from('boardings')
-    .select('external_id, dog_id, arrival_datetime, departure_datetime, booking_status, night_rate, dogs(night_rate)')
-    .is('cancelled_at', null).gte('departure_datetime', from).order('arrival_datetime'), 'boardings');
+  // Every page, so a long list is never cut at Supabase's row limit
+  const boardings = [];
+  for (let start = 0; ; start += PAGE) {
+    const page = must(await db.from('boardings')
+      .select('external_id, dog_id, arrival_datetime, departure_datetime, booking_status, night_rate, dogs(night_rate)')
+      .is('cancelled_at', null).gte('departure_datetime', from).order('id').range(start, start + PAGE - 1), 'boardings');
+    boardings.push(...page);
+    if (page.length < PAGE) break;
+  }
   const statusChanges = must(await db.from('booking_status_changes')
     .select('external_id, old_status, new_status, source, seen_at').gt('seen_at', changesSince).order('seen_at'), 'booking_status_changes');
-  const payments = must(await db.from('payments').select('id').is('deleted_at', null), 'payments');
+  const livePayments = must(await db.from('payments').select('id', { count: 'exact', head: true }).is('deleted_at', null), 'payments');
 
   return {
     cronRows: Object.fromEntries(cron.map((r) => [r.cron_name, r])),
@@ -65,7 +79,7 @@ async function snapshot(now, previous) {
     messages,
     boardings: boardings.map(({ dogs, ...b }) => ({ ...b, dog_night_rate: dogs?.night_rate ?? null })),
     statusChanges,
-    livePayments: payments.length,
+    livePayments,
   };
 }
 
@@ -85,7 +99,7 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
 
   mkdirSync(dirname(HISTORY), { recursive: true });
   appendFileSync(HISTORY, JSON.stringify({ at: now.toISOString(), counts, results }) + '\n');
-  console.log(`[check-daily] history: ${HISTORY}`);
+  console.log(`[check-daily] history: ${HISTORY.slice(ROOT.length + 1)}`);
   process.exit(exitCode);
 })().catch((err) => {
   console.error(`[check-daily] ${err.message}`);

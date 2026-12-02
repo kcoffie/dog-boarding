@@ -14,6 +14,8 @@
  * @requirements REQ-662
  */
 import { pacificClock, isWeekday, CLAIM_ROWS } from './rosterTrigger.js';
+import { ALERT_JOBS as OPS_ALERT_JOBS } from './opsWatch.js';
+import { countsForPay } from '../utils/bookingStatus.js';
 
 export const STATUSES = ['pass', 'info', 'warn', 'fail'];
 export const HOUR_MS = 3600e3;
@@ -23,8 +25,14 @@ export const WARN_AGE_LIMIT_MS = 48 * HOUR_MS;
 export const NIGHTLY_MAX_AGE_MS = 26 * HOUR_MS;
 /** The nightly sync jobs, by cron_health row. */
 export const NIGHTLY_CRONS = ['auth', 'schedule', 'detail'];
-/** Jobs whose message is an alert to Kate (not a roster, not a routine report). */
-export const ALERT_JOBS = ['cron-health-check', 'ops-watch', 'notify-alert', 'notify-4am-alert', 'sync-detail', 'site-access'];
+/** Jobs read by their own check (not as alerts), and forwards that aren't alerts. */
+export const NOT_ALERTS = ['integration-check', 'sync-reconcile', 'gmail-monitor', 'send-question'];
+/** Jobs whose message is an alert to Kate: ops-watch's list (kept in one place) less NOT_ALERTS, plus ops-watch itself. */
+export const ALERT_JOBS = [...OPS_ALERT_JOBS.filter((j) => !NOT_ALERTS.includes(j)), 'ops-watch'];
+/** sync-reconcile lines that report a problem (warn), not an action the sync took (info). */
+export const RECONCILE_PROBLEM = /^(Status unknown|Two different|Reconciliation (stopped|skipped)|Past-request check stopped|Not applied)|error\(s\)/;
+/** "Request <id> (…) has started but is still Requested" / "was never confirmed": left out of pay. */
+const REQUEST_LINE = /^Request (\S+) .*(has started but is still Requested|was never confirmed)/;
 /** The Pacific hour from which each roster window must have run (the window's send hour + 1 or more). */
 export const ROSTER_DUE_HOUR = { '4am': 7, '7am': 8, '8:30am': 10, 'friday-pm': 17 };
 
@@ -53,16 +61,40 @@ export function rosterWindowsDue(now) {
   return { date: clock.date, windows };
 }
 
-/** One result per roster window due today; a missed or failed one is a fail. */
+/**
+ * The last weekday before `now`'s Pacific date, and its windows (Friday pm on a Friday).
+ * @param {Date} now
+ * @returns {{ date: string, windows: string[] }}
+ */
+export function previousWorkday(now) {
+  for (let k = 1; ; k++) {
+    const clock = pacificClock(new Date(now.getTime() - k * 24 * HOUR_MS));
+    if (isWeekday(clock)) {
+      return { date: clock.date, windows: clock.weekday === 'Fri' ? ['4am', '7am', '8:30am', 'friday-pm'] : ['4am', '7am', '8:30am'] };
+    }
+  }
+}
+
+function rosterResult(cronRows, w, date, alsoOk) {
+  const claim = cronRows[CLAIM_ROWS[w]];
+  const ran = claim?.result?.date;
+  if (ran !== date && ran !== alsoOk) return result('roster', w, 'fail', `The ${w} roster didn't run on ${date}`);
+  if (claim.status !== 'success') return result('roster', w, 'fail', `The ${w} roster ${claim.status} on ${ran}: ${claim.result.error ?? 'no error recorded'}`);
+  return result('roster', w, 'pass', `${w}: ${claim.result.outcome} at ${sfTime(claim.result.at)}`);
+}
+
+/**
+ * One result per roster window: each window due today must show today's run; every other window
+ * of the previous weekday must show that day's run (or today's, if it already ran early). A claim
+ * row keeps only its latest run, so a window is judged on one day only. A missed or failed one is a fail.
+ */
 export function checkRosters(cronRows, now) {
   const due = rosterWindowsDue(now);
-  if (due.windows.length === 0) return [result('roster', 'today', 'info', `No roster due yet on ${due.date}`)];
-  return due.windows.map((w) => {
-    const claim = cronRows[CLAIM_ROWS[w]];
-    if (claim?.result?.date !== due.date) return result('roster', w, 'fail', `The ${w} roster didn't run on ${due.date}`);
-    if (claim.status !== 'success') return result('roster', w, 'fail', `The ${w} roster ${claim.status} on ${due.date}: ${claim.result.error ?? 'no error recorded'}`);
-    return result('roster', w, 'pass', `${w}: ${claim.result.outcome} at ${sfTime(claim.result.at)}`);
-  });
+  const prev = previousWorkday(now);
+  return [
+    ...due.windows.map((w) => rosterResult(cronRows, w, due.date, null)),
+    ...prev.windows.filter((w) => !due.windows.includes(w)).map((w) => rosterResult(cronRows, w, prev.date, due.date)),
+  ];
 }
 
 /** Each nightly sync job succeeded within NIGHTLY_MAX_AGE_MS. */
@@ -77,12 +109,20 @@ export function checkNightly(cronRows, now) {
   });
 }
 
-/** The schedule run's own guards: status guard, reconcile errors. */
+/**
+ * The schedule run did its work: a run that stopped early (an `action` such as site_blocked),
+ * found no bookings, skipped reconcile or recorded no status guard is a warn; a tripped guard or
+ * reconcile errors are a fail.
+ */
 export function checkScheduleRun(scheduleRow) {
   const r = scheduleRow?.result;
   if (!r) return [result('schedule', 'result', 'warn', 'No schedule result recorded')];
   const out = [];
+  if (r.action) out.push(result('schedule', 'action', 'warn', `The schedule run ended early: ${r.action}`));
+  if (r.found === 0) out.push(result('schedule', 'found', 'warn', 'The schedule run found no bookings'));
+  if (r.reconcile?.skipped) out.push(result('schedule', 'reconcile-skipped', 'warn', r.reconcile.skipped));
   if (r.statusGuardTripped === true) out.push(result('schedule', 'status-guard', 'fail', 'The status guard tripped: status changes were not applied'));
+  else if (r.statusGuardTripped !== false && !r.action) out.push(result('schedule', 'status-guard', 'warn', 'No status guard result: booking statuses may not have been read'));
   const errors = r.reconcile?.errors ?? 0;
   if (errors > 0) out.push(result('schedule', 'reconcile-errors', 'fail', `Reconcile had ${errors} error(s)`));
   if (out.length === 0) out.push(result('schedule', 'guards', 'pass', `${r.statusChanges ?? 0} status change(s), guard not tripped`));
@@ -130,7 +170,9 @@ export function checkIntegration(messages, now) {
 
 /**
  * sync-reconcile reports: each booking "missing … but their page still opens" is a warn keyed by
- * its ID (so it ages); "Not applied" lines warn; anything else is info (an action the sync took).
+ * its ID (so it ages); a request left out of pay after it started is a warn keyed by its ID; a
+ * problem line (RECONCILE_PROBLEM) is a warn keyed by its text with digits ignored; anything else
+ * is info (an action the sync took).
  */
 export function checkReconcile(messages) {
   const out = [];
@@ -144,8 +186,13 @@ export function checkReconcile(messages) {
           seen.add(`still-opens:${id}`);
           out.push(result('still-opens', id, 'warn', `${id} is missing from the schedule but its page still opens`));
         }
-      } else if (line.startsWith('Not applied')) {
-        out.push(result('reconcile', line, 'warn', line));
+      } else if (REQUEST_LINE.test(line)) {
+        const id = line.match(REQUEST_LINE)[1];
+        if (seen.has(`request-out:${id}`)) continue;
+        seen.add(`request-out:${id}`);
+        out.push(result('request-out', id, 'warn', line));
+      } else if (RECONCILE_PROBLEM.test(line)) {
+        out.push(result('reconcile', line.replace(/\d+/g, '#'), 'warn', line));
       } else {
         out.push(result('reconcile', `${m.sent_at}:${line}`, 'info', line));
       }
@@ -163,8 +210,14 @@ export function checkAlerts(messages) {
   });
 }
 
-/** Same-dog overlaps among live boardings = fail, one per pair. */
-export function checkOverlaps(boardings) {
+/** A booking that may count: counted now, or a request (it counts once the site confirms it). Declined and canceled never count. */
+export function mayCount(b) {
+  return countsForPay(b.booking_status) || b.booking_status === 'pending';
+}
+
+/** Same-dog overlaps among live boardings that may count = fail, one per pair. */
+export function checkOverlaps(all) {
+  const boardings = all.filter(mayCount);
   const out = [];
   // Stryker disable next-line EqualityOperator: i = length finds no pair (the inner loop doesn't run)
   for (let i = 0; i < boardings.length; i++) {
@@ -179,9 +232,10 @@ export function checkOverlaps(boardings) {
   return out.length ? out : [result('overlap', 'none', 'pass', `${boardings.length} live boardings, no same-dog overlap`)];
 }
 
-/** A live boarding not yet over with no rate on the booking or the dog = fail. */
-export function checkRates(boardings, now) {
+/** A live boarding that may count, not yet over, with no rate on the booking or the dog = fail. */
+export function checkRates(all, now) {
   const today = pacificClock(now).date;
+  const boardings = all.filter(mayCount);
   // Stryker disable next-line MethodExpression: a full timestamp compares to the date the same way as its first 10 characters
   const missing = boardings.filter((b) => String(b.departure_datetime).slice(0, 10) >= today && !(b.night_rate > 0) && !(b.dog_night_rate > 0));
   return missing.length
@@ -201,6 +255,14 @@ export function checkRequests(boardings, now) {
       ? result('request', b.external_id, 'warn', `${b.external_id} arrived ${arrival} and is still a request`)
       : result('request', b.external_id, 'info', `${b.external_id} is a request, arrives ${arrival}`);
   });
+}
+
+/** A live boarding not yet over whose site status couldn't be mapped ('unknown') is out of pay: warn. */
+export function checkUnknownStatus(boardings, now) {
+  const today = pacificClock(now).date;
+  // Stryker disable next-line MethodExpression: a full timestamp compares to the date the same way as its first 10 characters
+  return boardings.filter((b) => b.booking_status === 'unknown' && String(b.departure_datetime).slice(0, 10) >= today)
+    .map((b) => result('unknown-status', b.external_id, 'warn', `${b.external_id} has an unknown status on the booking site: not counted in pay`));
 }
 
 /** Booking status changes since the last run, and live payments: info only. */
@@ -229,6 +291,7 @@ export function evaluate(s, now) {
     ...checkOverlaps(s.boardings),
     ...checkRates(s.boardings, now),
     ...checkRequests(s.boardings, now),
+    ...checkUnknownStatus(s.boardings, now),
     ...checkChanges(s.statusChanges, s.livePayments),
   ];
 }

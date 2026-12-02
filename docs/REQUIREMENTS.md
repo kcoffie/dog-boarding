@@ -1759,16 +1759,18 @@ The production checks used to be a dozen hand-run queries at the start of each w
 
 **Acceptance Criteria:**
 - **Statuses:** every result is `pass`, `info`, `warn` or `fail`, with a check name, a key (what it is about, e.g. a booking ID) and one line of detail. The command exits 1 when any result is `fail`, else 0
-- **Rosters (Pacific time, Mon–Fri):** a window is due from 7:00 (4am roster), 8:00 (7am), 10:00 (8:30am) and, on Fridays only, 17:00 (Friday pm). Each due window's claim row must show today's date and `success`: another date = fail ("didn't run"), another status = fail with the recorded error. Before 7:00, and on weekends, one `info` says no roster is due yet
+- **Rosters (Pacific time, Mon–Fri):** a window is due from 7:00 (4am roster), 8:00 (7am), 10:00 (8:30am) and, on Fridays only, 17:00 (Friday pm). Each due window's claim row must show today's date and `success`. Every window of the previous weekday (Friday pm when that was a Friday) not yet due today must show that day's date, or today's if it already ran early. Another date = fail ("didn't run"), another status = fail with the recorded error. So a missed Friday pm shows on Saturday, Sunday and Monday
 - **Nightly jobs** `auth`, `schedule`, `detail`: never run, last run more than 26 h ago, or last status not `success` = fail
-- **Schedule run:** `statusGuardTripped` true = fail; reconcile errors above 0 = fail; else pass. No recorded result = warn
+- **Schedule run:** `statusGuardTripped` true = fail; reconcile errors above 0 = fail. A run that ended early (any `action`, e.g. `site_blocked`), found 0 bookings, skipped reconcile (`reconcile.skipped`), or recorded no status guard result = warn, one each. Else pass. No recorded result = warn
 - **Booking-site session:** no row = fail; blocked and not cleared = fail; expired (or no expiry) = warn; else pass
 - **Detail queue:** any failed job = fail; else any pending or processing = warn; else pass
 - **Integration Check:** no result in the last 26 h = fail; the latest passed (starts with ✅) = pass; else one warn per issue line (`•`), keyed by the line
-- **Sync reconcile reports:** each booking ID listed after "page still opens" = one warn keyed by the ID (a repeat in another message is not counted twice); a line starting "Not applied" = warn; any other line = info
-- **Alerts to Kate** (jobs `cron-health-check`, `ops-watch`, `notify-alert`, `notify-4am-alert`, `sync-detail`, `site-access`) in the last 26 h: one warn each, keyed by job and text with digits ignored, so the same alert on later days ages
-- **Same-dog overlap** between two live boardings (each starts before the other ends) = one fail per pair; none = pass
-- **Rates:** a live boarding departing today or later with no rate on the booking and none on the dog = fail
+- **Sync reconcile reports:** each booking ID listed after "page still opens" = one warn keyed by the ID (a repeat in another message is not counted twice). "Request <ID> … has started but is still Requested" or "… was never confirmed" = warn keyed by the ID (left out of pay). A problem line (starts "Status unknown", "Two different", "Reconciliation stopped/skipped", "Past-request check stopped", "Not applied", or contains "error(s)") = warn keyed by its text with digits ignored. Any other line (an action the sync took) = info
+- **Alerts to Kate** (ops-watch's alert job list, less `integration-check` and `sync-reconcile` (their own checks) and `gmail-monitor`, `send-question` (forwards), plus `ops-watch`) in the last 26 h: one warn each, keyed by job and text with digits ignored, so the same alert on later days ages
+- **Which bookings:** live (not cancelled) and not declined or canceled on the site; requests are included (they count once confirmed). Every row is read, page by page
+- **Same-dog overlap** between two such boardings (each starts before the other ends) = one fail per pair; none = pass
+- **Unknown status:** a boarding departing today or later whose site status couldn't be mapped (`unknown`, out of pay) = warn keyed by its ID
+- **Rates:** such a boarding departing today or later with no rate on the booking and none on the dog = fail
 - **Requests** (`booking_status` `pending`): arrival today or earlier = warn (it may be boarding while still a request); later = info
 - **Status changes** since the last run (or the last 26 h, whichever is earlier) and the live payment count: info
 - **Warnings age:** a warn or fail keeps the time it was first seen, carried from the previous run when the same check and key was a warn or fail there; otherwise it is first seen now. A warn first seen 48 h or more ago becomes a fail that says since when. Pass and info carry no first sighting
