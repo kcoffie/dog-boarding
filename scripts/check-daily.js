@@ -1,0 +1,93 @@
+/* global process */
+/**
+ * Daily health check (#403, REQ-662): `npm run check:daily [--all]`.
+ * Reads production (read-only, service role), prints one result per check, appends the run to a
+ * history file and exits 1 when anything failed. The rules live in src/lib/dailyCheck.js; this
+ * file only reads the data and writes the history.
+ *
+ * History: one JSON line per run. It holds booking IDs and alert text, so it is written outside
+ * the public repo: notes/checks/history.jsonl when the private notes are cloned at notes/, else
+ * out/check-daily-history.jsonl (both git-ignored).
+ *
+ * Reads named columns only: sync_appointments.raw_data holds client contact details and is never read.
+ *
+ * Env (from .env.local): VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+ */
+import { createClient } from '@supabase/supabase-js';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS } from '../src/lib/dailyCheck.js';
+
+const url = process.env.VITE_SUPABASE_URL;
+const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!url || !key) {
+  console.error('[check-daily] Missing VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY (run from the repo root with .env.local present)');
+  process.exit(1);
+}
+const db = createClient(url, key);
+const showAll = process.argv.includes('--all');
+const HISTORY = existsSync('notes') ? 'notes/checks/history.jsonl' : 'out/check-daily-history.jsonl';
+
+function must({ data, error, count }, what) {
+  if (error) throw new Error(`${what}: ${error.message}`);
+  return count ?? data;
+}
+
+function lastRun() {
+  if (!existsSync(HISTORY)) return null;
+  const lines = readFileSync(HISTORY, 'utf8').trim().split('\n').filter(Boolean);
+  return lines.length ? JSON.parse(lines.at(-1)) : null;
+}
+
+async function snapshot(now, previous) {
+  const since = new Date(now.getTime() - NIGHTLY_MAX_AGE_MS).toISOString();
+  const changesSince = previous?.at && previous.at < since ? previous.at : since;
+  const from = new Date(now.getTime() - 30 * 24 * 3600e3).toISOString().slice(0, 10);
+
+  const cron = must(await db.from('cron_health').select('cron_name, last_ran_at, status, result'), 'cron_health');
+  const site = must(await db.from('site_access').select('session_expires_at, blocked_at, blocked_reason, cleared_at').limit(1), 'site_access');
+  const queue = {};
+  for (const s of ['pending', 'processing', 'failed']) {
+    queue[s] = must(await db.from('sync_queue').select('id', { count: 'exact', head: true }).eq('status', s), `sync_queue ${s}`);
+  }
+  const messages = must(await db.from('message_log').select('sent_at, job_name, content').gte('sent_at', since).order('sent_at'), 'message_log');
+  const boardings = must(await db.from('boardings')
+    .select('external_id, dog_id, arrival_datetime, departure_datetime, booking_status, night_rate, dogs(night_rate)')
+    .is('cancelled_at', null).gte('departure_datetime', from).order('arrival_datetime'), 'boardings');
+  const statusChanges = must(await db.from('booking_status_changes')
+    .select('external_id, old_status, new_status, source, seen_at').gt('seen_at', changesSince).order('seen_at'), 'booking_status_changes');
+  const payments = must(await db.from('payments').select('id').is('deleted_at', null), 'payments');
+
+  return {
+    cronRows: Object.fromEntries(cron.map((r) => [r.cron_name, r])),
+    siteAccess: site[0] ?? null,
+    queue,
+    messages,
+    boardings: boardings.map(({ dogs, ...b }) => ({ ...b, dog_night_rate: dogs?.night_rate ?? null })),
+    statusChanges,
+    livePayments: payments.length,
+  };
+}
+
+const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
+
+(async () => {
+  const now = new Date();
+  const previous = lastRun();
+  const results = ageResults(evaluate(await snapshot(now, previous), now), previous, now);
+  const { counts, exitCode } = summarize(results);
+
+  for (const status of ['fail', 'warn', ...(showAll ? ['info', 'pass'] : [])]) {
+    for (const r of results.filter((x) => x.status === status)) console.log(`${ICON[status]} ${status.padEnd(4)} ${r.id.padEnd(13)} ${r.detail}`);
+  }
+  // real-moment: the time this check ran
+  console.log(`\n[check-daily] ${now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT: ${counts.fail} fail, ${counts.warn} warn, ${counts.info} info, ${counts.pass} pass${showAll ? '' : ' (--all lists info and pass)'}`);
+
+  mkdirSync(dirname(HISTORY), { recursive: true });
+  appendFileSync(HISTORY, JSON.stringify({ at: now.toISOString(), counts, results }) + '\n');
+  console.log(`[check-daily] history: ${HISTORY}`);
+  process.exit(exitCode);
+})().catch((err) => {
+  console.error(`[check-daily] ${err.message}`);
+  process.exit(1);
+});

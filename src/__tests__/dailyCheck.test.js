@@ -1,0 +1,417 @@
+/**
+ * Daily health check. Expected values come from REQ-662's acceptance criteria.
+ * @requirements REQ-662
+ *
+ * Production is the boundary: the snapshot rows are the shapes the runner reads (cron_health,
+ * site_access, message_log, boardings, booking_status_changes). Names and IDs are synthetic.
+ * December is PST (UTC-8): 15:00Z is 7:00 in San Francisco. 2026-12-02 is a Wednesday.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  rosterWindowsDue, checkRosters, checkNightly, checkScheduleRun, checkSiteAccess, checkQueue,
+  checkIntegration, checkReconcile, checkAlerts, checkOverlaps, checkRates, checkRequests,
+  checkChanges, evaluate, ageResults, summarize, bulletLines,
+} from '../lib/dailyCheck.js';
+
+const at = (iso) => new Date(iso);
+const WED_NOON = at('2026-12-02T20:00:00Z'); // Wed 12:00 PT
+const claim = (date, status = 'success', extra = {}) => ({ status, last_ran_at: '2026-12-02T12:28:00Z', result: { date, outcome: 'sent', at: '2026-12-02T12:28:00Z', ...extra } });
+const allClaims = (date) => ({
+  'notify-4am-claim': claim(date), 'notify-7am-claim': claim(date), 'notify-830am-claim': claim(date), 'notify-friday-pm-claim': claim(date),
+});
+const msg = (job_name, sent_at, content) => ({ job_name, sent_at, content });
+const boarding = (external_id, dog_id, arrival, departure, extra = {}) => ({
+  external_id, dog_id, arrival_datetime: `${arrival}T18:00:00+00:00`, departure_datetime: `${departure}T18:00:00+00:00`,
+  booking_status: 'confirmed', night_rate: 60, dog_night_rate: 60, ...extra,
+});
+
+describe('roster windows due (Pacific, Mon–Fri)', () => {
+  it('none is due before 7:00', () => {
+    expect(rosterWindowsDue(at('2026-12-02T14:59:00Z')).windows).toEqual([]);
+  });
+  it('the 4am roster is due from 7:00', () => {
+    expect(rosterWindowsDue(at('2026-12-02T15:00:00Z'))).toEqual({ date: '2026-12-02', windows: ['4am'] });
+  });
+  it('the 7am roster is due from 8:00', () => {
+    expect(rosterWindowsDue(at('2026-12-02T16:00:00Z')).windows).toEqual(['4am', '7am']);
+  });
+  it('the 8:30am roster is not due at 9:59', () => {
+    expect(rosterWindowsDue(at('2026-12-02T17:59:00Z')).windows).toEqual(['4am', '7am']);
+  });
+  it('the 8:30am roster is due from 10:00', () => {
+    expect(rosterWindowsDue(at('2026-12-02T18:00:00Z')).windows).toEqual(['4am', '7am', '8:30am']);
+  });
+  it('the Friday pm roster is never due on a Wednesday', () => {
+    expect(rosterWindowsDue(at('2026-12-03T02:00:00Z')).windows).toEqual(['4am', '7am', '8:30am']);
+  });
+  it('the Friday pm roster is not due at 16:59 on a Friday', () => {
+    expect(rosterWindowsDue(at('2026-12-05T00:59:00Z')).windows).toEqual(['4am', '7am', '8:30am']);
+  });
+  it('the Friday pm roster is due from 17:00 on a Friday', () => {
+    expect(rosterWindowsDue(at('2026-12-05T01:00:00Z'))).toEqual({ date: '2026-12-04', windows: ['4am', '7am', '8:30am', 'friday-pm'] });
+  });
+  it('no roster is due on a weekend', () => {
+    expect(rosterWindowsDue(at('2026-12-05T20:00:00Z'))).toEqual({ date: '2026-12-05', windows: [] });
+  });
+});
+
+describe('roster checks', () => {
+  it('a due window whose claim shows another date is a fail', () => {
+    const rows = { ...allClaims('2026-12-02'), 'notify-7am-claim': claim('2026-12-01') };
+    const r = checkRosters(rows, WED_NOON).find((x) => x.key === '7am');
+    expect(r).toEqual({ id: 'roster', key: '7am', status: 'fail', detail: "The 7am roster didn't run on 2026-12-02" });
+  });
+  it('a due window that failed is a fail with its error', () => {
+    const rows = { ...allClaims('2026-12-02'), 'notify-830am-claim': claim('2026-12-02', 'failure', { error: 'channel down' }) };
+    expect(checkRosters(rows, WED_NOON).find((x) => x.key === '8:30am')).toEqual(
+      { id: 'roster', key: '8:30am', status: 'fail', detail: 'The 8:30am roster failure on 2026-12-02: channel down' });
+  });
+  it('a missing claim row is a fail', () => {
+    expect(checkRosters({}, WED_NOON).map((x) => x.status)).toEqual(['fail', 'fail', 'fail']);
+  });
+  it('each due window that ran today passes, naming the window', () => {
+    const out = checkRosters(allClaims('2026-12-02'), WED_NOON);
+    expect(out.map((x) => [x.key, x.status])).toEqual([['4am', 'pass'], ['7am', 'pass'], ['8:30am', 'pass']]);
+    expect(out[0]).toEqual({ id: 'roster', key: '4am', status: 'pass', detail: '4am: sent at 12/02, 04:28' });
+  });
+  it('before any window is due there is one info', () => {
+    expect(checkRosters({}, at('2026-12-02T14:00:00Z'))).toEqual([{ id: 'roster', key: 'today', status: 'info', detail: 'No roster due yet on 2026-12-02' }]);
+  });
+});
+
+describe('nightly jobs', () => {
+  const row = (last_ran_at, status = 'success') => ({ last_ran_at, status });
+  const now = at('2026-12-03T02:00:00Z');
+  it('a job that last ran exactly 26 h ago passes', () => {
+    const out = checkNightly({ auth: row('2026-12-02T00:00:00Z'), schedule: row('2026-12-02T00:00:00Z'), detail: row('2026-12-02T00:00:00Z') }, now);
+    expect(out.map((x) => x.status)).toEqual(['pass', 'pass', 'pass']);
+  });
+  it('a job that last ran more than 26 h ago is a fail', () => {
+    const out = checkNightly({ auth: row('2026-12-01T23:59:59Z') }, now);
+    expect(out[0]).toEqual({ id: 'nightly', key: 'auth', status: 'fail', detail: 'auth last ran 12/01, 15:59, more than 26 h ago' });
+  });
+  it('a job whose last run was not a success is a fail', () => {
+    expect(checkNightly({ schedule: row('2026-12-02T20:00:00Z', 'failure') }, now)[1]).toEqual(
+      { id: 'nightly', key: 'schedule', status: 'fail', detail: 'schedule failure at 12/02, 12:00' });
+  });
+  it('a job that never ran is a fail', () => {
+    expect(checkNightly({}, now)[2]).toEqual({ id: 'nightly', key: 'detail', status: 'fail', detail: 'detail has never run' });
+  });
+});
+
+describe('schedule run guards', () => {
+  it('a tripped status guard is a fail', () => {
+    expect(checkScheduleRun({ result: { statusGuardTripped: true, reconcile: { errors: 0 } } }).map((x) => [x.key, x.status])).toEqual([['status-guard', 'fail']]);
+  });
+  it('reconcile errors are a fail', () => {
+    expect(checkScheduleRun({ result: { statusGuardTripped: false, reconcile: { errors: 2 } } })).toEqual(
+      [{ id: 'schedule', key: 'reconcile-errors', status: 'fail', detail: 'Reconcile had 2 error(s)' }]);
+  });
+  it('no guard tripped and no errors passes', () => {
+    expect(checkScheduleRun({ result: { statusGuardTripped: false, statusChanges: 5, reconcile: { errors: 0 } } })[0].status).toBe('pass');
+  });
+  it('no recorded result is a warn', () => {
+    expect(checkScheduleRun(undefined)[0].status).toBe('warn');
+  });
+});
+
+describe('booking-site session', () => {
+  const now = WED_NOON;
+  it('no row is a fail', () => { expect(checkSiteAccess(null, now)[0].status).toBe('fail'); });
+  it('blocked and not cleared is a fail', () => {
+    expect(checkSiteAccess({ blocked_at: '2026-12-02T01:00:00Z', blocked_reason: 'login page', cleared_at: null, session_expires_at: '2026-12-03T00:00:00Z' }, now)[0]).toEqual(
+      { id: 'site-access', key: 'session', status: 'fail', detail: 'Blocked since 12/01, 17:00: login page' });
+  });
+  it('blocked then cleared, with a live session, passes', () => {
+    expect(checkSiteAccess({ blocked_at: '2026-12-01T01:00:00Z', cleared_at: '2026-12-01T02:00:00Z', session_expires_at: '2026-12-03T00:00:00Z' }, now)[0].status).toBe('pass');
+  });
+  it('a session expiring exactly now is a warn', () => {
+    expect(checkSiteAccess({ session_expires_at: now.toISOString() }, now)[0].status).toBe('warn');
+  });
+  it('no expiry is a warn', () => { expect(checkSiteAccess({}, now)[0].status).toBe('warn'); });
+});
+
+describe('detail queue', () => {
+  it('a failed job is a fail, whatever else waits', () => {
+    expect(checkQueue({ pending: 3, processing: 0, failed: 1 })).toEqual([{ id: 'queue', key: 'failed', status: 'fail', detail: '1 failed job(s)' }]);
+  });
+  it('a job still processing is a warn', () => {
+    expect(checkQueue({ pending: 0, processing: 1, failed: 0 })[0].status).toBe('warn');
+  });
+  it('an empty queue passes', () => { expect(checkQueue({ pending: 0, processing: 0, failed: 0 })[0].status).toBe('pass'); });
+});
+
+describe('integration check', () => {
+  const now = WED_NOON;
+  it('no result in the last 26 h is a fail', () => {
+    expect(checkIntegration([msg('integration-check', '2026-12-01T17:59:00Z', '✅ passed')], now)[0]).toEqual(
+      { id: 'integration', key: 'ran', status: 'fail', detail: 'No Integration Check result in the last 26 h' });
+  });
+  it('only the latest result counts, whatever order the rows come in', () => {
+    const out = checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '✅ passed'), msg('integration-check', '2026-12-02T08:00:00Z', '⚠️ issues\n• one')], now);
+    expect(out).toEqual([{ id: 'integration', key: 'latest', status: 'pass', detail: 'Passed at 12/02, 11:00' }]);
+  });
+  it('each issue line of a failed check is its own warn, keyed by the line', () => {
+    const out = checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '⚠️ issues (12/2)\nDaytime:\n• Daytime missing from DB: Rex (A1)\n• Unknown dog name in DB: B2')], now);
+    expect(out.map((x) => [x.key, x.status])).toEqual([['Daytime missing from DB: Rex (A1)', 'warn'], ['Unknown dog name in DB: B2', 'warn']]);
+  });
+  it('a failed check with no issue lines is one warn', () => {
+    expect(checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '⚠️ broke')], now).map((x) => x.status)).toEqual(['warn']);
+  });
+});
+
+describe('sync reconcile reports', () => {
+  const stillOpens = (ids) => `🗑️ removed bookings\n• ${ids.length} booking(s) missing from this week's and next week's pages, but their page still opens (not cancelled): ${ids.join(', ')}`;
+  it('each booking whose page still opens is a warn keyed by its ID', () => {
+    expect(checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', stillOpens(['AAA11111', 'BBB22222']))])).toEqual([
+      { id: 'still-opens', key: 'AAA11111', status: 'warn', detail: 'AAA11111 is missing from the schedule but its page still opens' },
+      { id: 'still-opens', key: 'BBB22222', status: 'warn', detail: 'BBB22222 is missing from the schedule but its page still opens' },
+    ]);
+  });
+  it('the same booking in two messages counts once', () => {
+    const m = [msg('sync-reconcile', '2026-12-01T00:15:00Z', stillOpens(['AAA11111'])), msg('sync-reconcile', '2026-12-02T00:15:00Z', stillOpens(['AAA11111']))];
+    expect(checkReconcile(m)).toHaveLength(1);
+  });
+  it('a "Not applied" line is a warn', () => {
+    expect(checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', 'x\n• Not applied: 4 bookings would leave pay')])[0].status).toBe('warn');
+  });
+  it('any other line is info', () => {
+    expect(checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', 'x\n• Cancelled AAA11111: declined on the booking site')])[0].status).toBe('info');
+  });
+  it('other jobs are not reconcile reports', () => {
+    expect(checkReconcile([msg('ops-watch', '2026-12-02T00:15:00Z', stillOpens(['AAA11111']))])).toEqual([]);
+  });
+});
+
+describe('alerts to Kate', () => {
+  it('an alert is a warn keyed by job and text with digits ignored', () => {
+    const a = checkAlerts([msg('ops-watch', '2026-12-01T17:36:00Z', '⚠️ ops watch\n• Workflow gmail-monitor: last success 9h ago (limit 3h)')]);
+    const b = checkAlerts([msg('ops-watch', '2026-12-02T17:36:00Z', '⚠️ ops watch\n• Workflow gmail-monitor: last success 11h ago (limit 3h)')]);
+    expect(a[0].status).toBe('warn');
+    expect(a[0].key).toBe('ops-watch:Workflow gmail-monitor: last success #h ago (limit #h)');
+    expect(b[0].key).toBe(a[0].key);
+  });
+  it('a roster send is not an alert', () => {
+    expect(checkAlerts([msg('notify-4am', '2026-12-02T12:28:00Z', '')])).toEqual([]);
+  });
+  it('an alert with no bullet lines is keyed by its first line', () => {
+    expect(checkAlerts([msg('cron-health-check', '2026-12-02T08:25:00Z', "The 7am roster didn't run on 2026-11-30\nmore")])[0].key)
+      .toBe("cron-health-check:The #am roster didn't run on #-#-#");
+  });
+});
+
+describe('same-dog overlaps', () => {
+  it('two live boardings of one dog that overlap are a fail', () => {
+    expect(checkOverlaps([boarding('A1', 'd1', '2026-12-01', '2026-12-05'), boarding('A2', 'd1', '2026-12-04', '2026-12-08')])).toEqual(
+      [{ id: 'overlap', key: 'A1+A2', status: 'fail', detail: 'A1 and A2 overlap for the same dog' }]);
+  });
+  it('one leaving as the next arrives is not an overlap', () => {
+    expect(checkOverlaps([boarding('A1', 'd1', '2026-12-01', '2026-12-05'), boarding('A2', 'd1', '2026-12-05', '2026-12-08')])[0].status).toBe('pass');
+  });
+  it('different dogs on the same dates are not an overlap', () => {
+    expect(checkOverlaps([boarding('A1', 'd1', '2026-12-01', '2026-12-05'), boarding('A2', 'd2', '2026-12-01', '2026-12-05')])[0]).toEqual(
+      { id: 'overlap', key: 'none', status: 'pass', detail: '2 live boardings, no same-dog overlap' });
+  });
+});
+
+describe('rates', () => {
+  it('a boarding departing today with no rate anywhere is a fail', () => {
+    expect(checkRates([boarding('A1', 'd1', '2026-11-30', '2026-12-02', { night_rate: null, dog_night_rate: null })], WED_NOON)).toEqual(
+      [{ id: 'rate', key: 'A1', status: 'fail', detail: 'A1 has no night rate' }]);
+  });
+  it('a zero booking rate with no dog rate is a fail', () => {
+    expect(checkRates([boarding('A1', 'd1', '2026-12-10', '2026-12-12', { night_rate: 0, dog_night_rate: null })], WED_NOON)[0].status).toBe('fail');
+  });
+  it('a rate on the dog alone is enough', () => {
+    expect(checkRates([boarding('A1', 'd1', '2026-12-10', '2026-12-12', { night_rate: null, dog_night_rate: 55 })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('a boarding that departed yesterday is not checked', () => {
+    expect(checkRates([boarding('A1', 'd1', '2026-11-28', '2026-12-01', { night_rate: null, dog_night_rate: null })], WED_NOON)[0].status).toBe('pass');
+  });
+});
+
+describe('requests', () => {
+  it('a request arriving today is a warn', () => {
+    expect(checkRequests([boarding('R1', 'd1', '2026-12-02', '2026-12-04', { booking_status: 'pending' })], WED_NOON)).toEqual(
+      [{ id: 'request', key: 'R1', status: 'warn', detail: 'R1 arrived 2026-12-02 and is still a request' }]);
+  });
+  it('tomorrow is San Francisco tomorrow: 21:00 PT on 12-02 a 12-03 arrival is still upcoming', () => {
+    expect(checkRequests([boarding('R1', 'd1', '2026-12-03', '2026-12-04', { booking_status: 'pending' })], at('2026-12-03T05:00:00Z'))[0].status).toBe('info');
+  });
+  it('a confirmed booking is not a request', () => {
+    expect(checkRequests([boarding('A1', 'd1', '2026-12-01', '2026-12-04')], WED_NOON)).toEqual([]);
+  });
+});
+
+describe('changes and payments', () => {
+  it('each status change and the live payment count are info', () => {
+    const out = checkChanges([{ external_id: 'A1', old_status: 'pending', new_status: 'declined', source: 'sweep', seen_at: '2026-12-02T00:15:00Z' }], 2);
+    expect(out).toEqual([
+      { id: 'status-change', key: 'A1:2026-12-02T00:15:00Z', status: 'info', detail: 'A1 pending → declined (sweep, 12/01, 16:15)' },
+      { id: 'payments', key: 'live', status: 'info', detail: '2 live payment(s)' },
+    ]);
+  });
+});
+
+describe('aging warnings', () => {
+  const warn = { id: 'still-opens', key: 'A1', status: 'warn', detail: 'A1 still opens' };
+  const prev = (firstSeen, status = 'warn') => ({ results: [{ ...warn, status, firstSeen }] });
+  it('a new warning is first seen now', () => {
+    expect(ageResults([warn], null, WED_NOON)).toEqual([{ ...warn, firstSeen: '2026-12-02T20:00:00.000Z' }]);
+  });
+  it('a warning first seen 47 h 59 m ago stays a warn and keeps its first sighting', () => {
+    expect(ageResults([warn], prev('2026-11-30T20:01:00.000Z'), WED_NOON)).toEqual([{ ...warn, firstSeen: '2026-11-30T20:01:00.000Z' }]);
+  });
+  it('a warning first seen 48 h ago becomes a fail that says since when', () => {
+    expect(ageResults([warn], prev('2026-11-30T20:00:00.000Z'), WED_NOON)).toEqual([{
+      ...warn, status: 'fail', aged: true, firstSeen: '2026-11-30T20:00:00.000Z',
+      detail: 'A1 still opens (warning open since 11/30, 12:00, 48 h or more)',
+    }]);
+  });
+  it('a warning that was a fail last run keeps that first sighting', () => {
+    expect(ageResults([warn], prev('2026-11-25T00:00:00.000Z', 'fail'), WED_NOON)[0].status).toBe('fail');
+  });
+  it('a warning that passed last run starts again now', () => {
+    expect(ageResults([warn], { results: [{ ...warn, status: 'pass' }] }, WED_NOON)[0].firstSeen).toBe('2026-12-02T20:00:00.000Z');
+  });
+  it('a warning about another key does not carry over', () => {
+    expect(ageResults([warn], { results: [{ ...warn, key: 'B2', firstSeen: '2026-11-01T00:00:00.000Z' }] }, WED_NOON)[0].status).toBe('warn');
+  });
+  it('a fail keeps its first sighting but is not changed', () => {
+    const fail = { id: 'queue', key: 'failed', status: 'fail', detail: '1 failed job(s)' };
+    expect(ageResults([fail], { results: [{ ...fail, firstSeen: '2026-11-01T00:00:00.000Z' }] }, WED_NOON)).toEqual([{ ...fail, firstSeen: '2026-11-01T00:00:00.000Z' }]);
+  });
+  it('pass and info carry no first sighting', () => {
+    const pass = { id: 'queue', key: 'depth', status: 'pass', detail: 'Queue empty' };
+    const info = { id: 'payments', key: 'live', status: 'info', detail: '0' };
+    expect(ageResults([pass, info], null, WED_NOON)).toEqual([pass, info]);
+  });
+});
+
+describe('summary and exit code', () => {
+  it('counts each status and exits 1 when anything failed', () => {
+    expect(summarize([{ status: 'pass' }, { status: 'fail' }, { status: 'warn' }, { status: 'warn' }])).toEqual(
+      { counts: { pass: 1, info: 0, warn: 2, fail: 1 }, exitCode: 1 });
+  });
+  it('exits 0 with warnings only', () => {
+    expect(summarize([{ status: 'warn' }, { status: 'info' }]).exitCode).toBe(0);
+  });
+});
+
+describe('bullet lines', () => {
+  it('reads only lines starting with a bullet, trimmed', () => {
+    expect(bulletLines('head\n  • one \nplain\n•two')).toEqual(['one', 'two']);
+  });
+  it('an empty message has none', () => { expect(bulletLines(null)).toEqual([]); });
+});
+
+describe('one snapshot, every check', () => {
+  it('a healthy day has no fail and no warn', () => {
+    const snap = {
+      cronRows: {
+        ...allClaims('2026-12-02'),
+        auth: { last_ran_at: '2026-12-02T00:37:00Z', status: 'success' },
+        schedule: { last_ran_at: '2026-12-02T00:15:00Z', status: 'success', result: { statusGuardTripped: false, statusChanges: 0, reconcile: { errors: 0 } } },
+        detail: { last_ran_at: '2026-12-02T00:50:00Z', status: 'success' },
+      },
+      siteAccess: { session_expires_at: '2026-12-03T06:00:00Z' },
+      queue: { pending: 0, processing: 0, failed: 0 },
+      messages: [msg('integration-check', '2026-12-02T19:00:00Z', '✅ passed'), msg('notify-4am', '2026-12-02T12:28:00Z', '')],
+      boardings: [boarding('A1', 'd1', '2026-12-01', '2026-12-05')],
+      statusChanges: [],
+      livePayments: 0,
+    };
+    const { counts, exitCode } = summarize(evaluate(snap, WED_NOON));
+    // 3 rosters + 3 nightly + schedule + session + queue + integration + overlap + rates = 12
+    expect(counts).toEqual({ pass: 12, info: 1, warn: 0, fail: 0 });
+    expect(exitCode).toBe(0);
+  });
+});
+
+describe('gaps found by the mutation run', () => {
+  it.each([['Mon', '2026-11-30'], ['Tue', '2026-12-01'], ['Thu', '2026-12-03'], ['Fri', '2026-12-04']])('the 4am roster is due on %s', (_day, date) => {
+    expect(rosterWindowsDue(at(`${date}T16:00:00Z`)).windows).toEqual(['4am', '7am']);
+  });
+  it('a claim row with no result is a fail, not a crash', () => {
+    expect(checkRosters({ 'notify-4am-claim': { status: 'success', result: null } }, at('2026-12-02T15:00:00Z'))[0].status).toBe('fail');
+  });
+  it('a schedule result without reconcile counts passes, with 0 changes when none recorded', () => {
+    expect(checkScheduleRun({ result: { statusGuardTripped: false } })).toEqual(
+      [{ id: 'schedule', key: 'guards', status: 'pass', detail: '0 status change(s), guard not tripped' }]);
+  });
+  it('an Integration Check exactly 26 h old still counts', () => {
+    expect(checkIntegration([msg('integration-check', '2026-12-01T18:00:00Z', '✅ passed')], WED_NOON)[0].status).toBe('pass');
+  });
+  it('a newer message from another job is not an Integration Check result', () => {
+    const m = [msg('integration-check', '2026-12-02T08:00:00Z', '✅ passed'), msg('ops-watch', '2026-12-02T19:00:00Z', '⚠️ ops\n• x')];
+    expect(checkIntegration(m, WED_NOON)).toEqual([{ id: 'integration', key: 'latest', status: 'pass', detail: 'Passed at 12/02, 00:00' }]);
+  });
+  it('a failed check with no issue lines shows the start of its text', () => {
+    expect(checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '⚠️ broke')], WED_NOON)[0]).toEqual(
+      { id: 'integration', key: 'latest', status: 'warn', detail: 'Issues at 12/02, 11:00: ⚠️ broke' });
+  });
+  it('a trailing comma in the ID list adds no empty booking', () => {
+    const line = "x\n• 1 booking(s) missing from this week's and next week's pages, but their page still opens: AAA11111,";
+    expect(checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', line)]).map((r) => r.key)).toEqual(['AAA11111']);
+  });
+  it.each(['cron-health-check', 'ops-watch', 'notify-alert', 'notify-4am-alert', 'sync-detail', 'site-access'])('a %s message is an alert', (job) => {
+    expect(checkAlerts([msg(job, '2026-12-02T08:25:00Z', 'something wrong')])).toEqual(
+      [{ id: 'alert', key: `${job}:something wrong`, status: 'warn', detail: `${job} at 12/02, 00:25: something wrong` }]);
+  });
+  it('the earlier boarding listed second still overlaps', () => {
+    expect(checkOverlaps([boarding('A2', 'd1', '2026-12-04', '2026-12-08'), boarding('A1', 'd1', '2026-12-01', '2026-12-05')])[0].key).toBe('A2+A1');
+  });
+  it('a boarding that arrives as the other leaves, listed first, is not an overlap', () => {
+    expect(checkOverlaps([boarding('A2', 'd1', '2026-12-05', '2026-12-08'), boarding('A1', 'd1', '2026-12-01', '2026-12-05')])[0].status).toBe('pass');
+  });
+  it('a rate on the booking alone is enough', () => {
+    expect(checkRates([boarding('A1', 'd1', '2026-12-10', '2026-12-12', { night_rate: 60, dog_night_rate: null })], WED_NOON)).toEqual(
+      [{ id: 'rate', key: 'all', status: 'pass', detail: 'Every current and upcoming boarding has a rate' }]);
+  });
+});
+
+describe('detail lines read right', () => {
+  it.each([
+    ['nightly pass', 'nightly', 'auth', () => checkNightly({ auth: { last_ran_at: '2026-12-02T00:37:00Z', status: 'success' } }, WED_NOON)[0], 'auth success at 12/01, 16:37'],
+    ['schedule guard', 'schedule', 'status-guard', () => checkScheduleRun({ result: { statusGuardTripped: true } })[0], 'The status guard tripped: status changes were not applied'],
+    ['no schedule result', 'schedule', 'result', () => checkScheduleRun(null)[0], 'No schedule result recorded'],
+    ['no session row', 'site-access', 'session', () => checkSiteAccess(null, WED_NOON)[0], 'No site_access row'],
+    ['blocked, no reason', 'site-access', 'session', () => checkSiteAccess({ blocked_at: '2026-12-02T01:00:00Z' }, WED_NOON)[0], 'Blocked since 12/01, 17:00: no reason'],
+    ['expired session', 'site-access', 'session', () => checkSiteAccess({ session_expires_at: '2026-12-01T00:00:00Z' }, WED_NOON)[0], 'The session has expired (the nightly auth job refreshes it)'],
+    ['live session', 'site-access', 'session', () => checkSiteAccess({ session_expires_at: '2026-12-03T06:37:00Z' }, WED_NOON)[0], 'Not blocked, session good until 12/02, 22:37'],
+    ['queue waiting', 'queue', 'waiting', () => checkQueue({ pending: 2, processing: 1, failed: 0 })[0], '2 pending, 1 processing'],
+    ['queue empty', 'queue', 'depth', () => checkQueue({ pending: 0, processing: 0, failed: 0 })[0], 'Queue empty'],
+    ['integration issue', 'integration', 'Unknown dog name in DB: B2', () => checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '⚠️\n• Unknown dog name in DB: B2')], WED_NOON)[0], 'Unknown dog name in DB: B2 (at 12/02, 11:00)'],
+    ['not applied', 'reconcile', 'Not applied: 4 bookings would leave pay', () => checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', 'x\n• Not applied: 4 bookings would leave pay')])[0], 'Not applied: 4 bookings would leave pay'],
+    ['reconcile action', 'reconcile', '2026-12-02T00:15:00Z:Cancelled A1', () => checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', 'x\n• Cancelled A1')])[0], 'Cancelled A1'],
+    ['request upcoming', 'request', 'R1', () => checkRequests([boarding('R1', 'd1', '2026-12-24', '2026-12-27', { booking_status: 'pending' })], WED_NOON)[0], 'R1 is a request, arrives 2026-12-24'],
+  ])('%s', (_name, id, key, run, detail) => {
+    const r = run();
+    expect([r.id, r.key, r.detail]).toEqual([id, key, detail]);
+  });
+  it('a failed roster with no recorded error says so', () => {
+    const rows = { 'notify-4am-claim': claim('2026-12-02', 'failure') };
+    expect(checkRosters(rows, at('2026-12-02T15:00:00Z'))).toEqual(
+      [{ id: 'roster', key: '4am', status: 'fail', detail: 'The 4am roster failure on 2026-12-02: no error recorded' }]);
+  });
+  it('a nightly job that failed within 26 h is keyed by its name', () => {
+    const r = checkNightly({ auth: { last_ran_at: '2026-12-02T00:37:00Z', status: 'failure' } }, WED_NOON)[0];
+    expect([r.id, r.key]).toEqual(['nightly', 'auth']);
+  });
+  it('an alert with no text is keyed by its job alone', () => {
+    expect(checkAlerts([msg('ops-watch', '2026-12-02T17:36:00Z', null)])[0].key).toBe('ops-watch:');
+  });
+  it('a long failed check shows its first 160 characters', () => {
+    const text = 'x'.repeat(300);
+    expect(checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', text)], WED_NOON)[0].detail).toBe(`Issues at 12/02, 11:00: ${'x'.repeat(160)}`);
+  });
+  it('a long alert shows its first 200 characters', () => {
+    expect(checkAlerts([msg('ops-watch', '2026-12-02T17:36:00Z', 'y'.repeat(300))])[0].detail).toBe(`ops-watch at 12/02, 09:36: ${'y'.repeat(200)}`);
+  });
+  it('a reconcile action is keyed by its message time and line', () => {
+    expect(checkReconcile([msg('sync-reconcile', '2026-12-02T00:15:00Z', 'x\n• Cancelled A1')])[0].key).toBe('2026-12-02T00:15:00Z:Cancelled A1');
+  });
+  it('an alert with bullet lines joins them', () => {
+    expect(checkAlerts([msg('ops-watch', '2026-12-02T17:36:00Z', 'head\n• one\n• two')])[0].key).toBe('ops-watch:one / two');
+  });
+});

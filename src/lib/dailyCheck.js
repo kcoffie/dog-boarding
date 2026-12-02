@@ -1,0 +1,263 @@
+/**
+ * Daily health check (#403, REQ-662): the rules behind `npm run check:daily`.
+ *
+ * The production checks that used to be run by hand at the start of each session, as one result
+ * per check: 'pass', 'info', 'warn' or 'fail'. No I/O here: scripts/check-daily.js reads the data,
+ * builds the snapshot and writes the history; this file only decides.
+ *
+ * Warnings age (ageResults): the same warning still open after WARN_AGE_LIMIT_MS becomes a fail.
+ * A declined booking once warned "page still opens" for 17 nights while it stayed counted; with
+ * this rule it fails on the third day.
+ *
+ * Every date and time is San Francisco time.
+ *
+ * @requirements REQ-662
+ */
+import { pacificClock, isWeekday, CLAIM_ROWS } from './rosterTrigger.js';
+
+export const STATUSES = ['pass', 'info', 'warn', 'fail'];
+export const HOUR_MS = 3600e3;
+/** A warning open this long becomes a fail. */
+export const WARN_AGE_LIMIT_MS = 48 * HOUR_MS;
+/** The nightly jobs must have succeeded within this long. */
+export const NIGHTLY_MAX_AGE_MS = 26 * HOUR_MS;
+/** The nightly sync jobs, by cron_health row. */
+export const NIGHTLY_CRONS = ['auth', 'schedule', 'detail'];
+/** Jobs whose message is an alert to Kate (not a roster, not a routine report). */
+export const ALERT_JOBS = ['cron-health-check', 'ops-watch', 'notify-alert', 'notify-4am-alert', 'sync-detail', 'site-access'];
+/** The Pacific hour from which each roster window must have run (the window's send hour + 1 or more). */
+export const ROSTER_DUE_HOUR = { '4am': 7, '7am': 8, '8:30am': 10, 'friday-pm': 17 };
+
+function result(id, key, status, detail) {
+  return { id, key, status, detail };
+}
+
+/** 'MM/DD HH:MM' in San Francisco time. */
+export function sfTime(t) {
+  // real-moment: job runs, messages, sessions and status changes, never a booking's times
+  return new Date(t).toLocaleString('en-US', {
+    timeZone: 'America/Los_Angeles', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+}
+
+/**
+ * The roster windows that must have run by `now` today (Pacific).
+ * @param {Date} now
+ * @returns {{ date: string, windows: string[] }}
+ */
+export function rosterWindowsDue(now) {
+  const clock = pacificClock(now);
+  if (!isWeekday(clock)) return { date: clock.date, windows: [] };
+  const windows = Object.keys(ROSTER_DUE_HOUR).filter((w) =>
+    clock.hour >= ROSTER_DUE_HOUR[w] && (w !== 'friday-pm' || clock.weekday === 'Fri'));
+  return { date: clock.date, windows };
+}
+
+/** One result per roster window due today; a missed or failed one is a fail. */
+export function checkRosters(cronRows, now) {
+  const due = rosterWindowsDue(now);
+  if (due.windows.length === 0) return [result('roster', 'today', 'info', `No roster due yet on ${due.date}`)];
+  return due.windows.map((w) => {
+    const claim = cronRows[CLAIM_ROWS[w]];
+    if (claim?.result?.date !== due.date) return result('roster', w, 'fail', `The ${w} roster didn't run on ${due.date}`);
+    if (claim.status !== 'success') return result('roster', w, 'fail', `The ${w} roster ${claim.status} on ${due.date}: ${claim.result.error ?? 'no error recorded'}`);
+    return result('roster', w, 'pass', `${w}: ${claim.result.outcome} at ${sfTime(claim.result.at)}`);
+  });
+}
+
+/** Each nightly sync job succeeded within NIGHTLY_MAX_AGE_MS. */
+export function checkNightly(cronRows, now) {
+  return NIGHTLY_CRONS.map((name) => {
+    const row = cronRows[name];
+    if (!row?.last_ran_at) return result('nightly', name, 'fail', `${name} has never run`);
+    const age = now.getTime() - new Date(row.last_ran_at).getTime();
+    if (age > NIGHTLY_MAX_AGE_MS) return result('nightly', name, 'fail', `${name} last ran ${sfTime(row.last_ran_at)}, more than 26 h ago`);
+    if (row.status !== 'success') return result('nightly', name, 'fail', `${name} ${row.status} at ${sfTime(row.last_ran_at)}`);
+    return result('nightly', name, 'pass', `${name} success at ${sfTime(row.last_ran_at)}`);
+  });
+}
+
+/** The schedule run's own guards: status guard, reconcile errors. */
+export function checkScheduleRun(scheduleRow) {
+  const r = scheduleRow?.result;
+  if (!r) return [result('schedule', 'result', 'warn', 'No schedule result recorded')];
+  const out = [];
+  if (r.statusGuardTripped === true) out.push(result('schedule', 'status-guard', 'fail', 'The status guard tripped: status changes were not applied'));
+  const errors = r.reconcile?.errors ?? 0;
+  if (errors > 0) out.push(result('schedule', 'reconcile-errors', 'fail', `Reconcile had ${errors} error(s)`));
+  if (out.length === 0) out.push(result('schedule', 'guards', 'pass', `${r.statusChanges ?? 0} status change(s), guard not tripped`));
+  return out;
+}
+
+/** The booking-site session: blocked = fail, expired = warn. */
+export function checkSiteAccess(row, now) {
+  if (!row) return [result('site-access', 'session', 'fail', 'No site_access row')];
+  if (row.blocked_at && !row.cleared_at) return [result('site-access', 'session', 'fail', `Blocked since ${sfTime(row.blocked_at)}: ${row.blocked_reason ?? 'no reason'}`)];
+  if (!row.session_expires_at || new Date(row.session_expires_at) <= now) {
+    return [result('site-access', 'session', 'warn', 'The session has expired (the nightly auth job refreshes it)')];
+  }
+  return [result('site-access', 'session', 'pass', `Not blocked, session good until ${sfTime(row.session_expires_at)}`)];
+}
+
+/** The detail queue: failed jobs = fail, jobs still waiting = warn. */
+export function checkQueue({ pending, processing, failed }) {
+  if (failed > 0) return [result('queue', 'failed', 'fail', `${failed} failed job(s)`)];
+  if (pending + processing > 0) return [result('queue', 'waiting', 'warn', `${pending} pending, ${processing} processing`)];
+  return [result('queue', 'depth', 'pass', 'Queue empty')];
+}
+
+/** The bullet lines of a message ("• …"), trimmed. */
+export function bulletLines(content) {
+  // Stryker disable next-line StringLiteral: any non-bullet stand-in for a missing message gives no lines
+  return String(content ?? '').split('\n').map((l) => l.trim()).filter((l) => l.startsWith('•')).map((l) => l.slice(1).trim());
+}
+
+/**
+ * The latest Integration Check: none within NIGHTLY_MAX_AGE_MS = fail; passed = pass; otherwise
+ * one warn per issue line (keyed by the line, so the same issue ages).
+ */
+export function checkIntegration(messages, now) {
+  const runs = messages.filter((m) => m.job_name === 'integration-check').sort((a, b) => a.sent_at.localeCompare(b.sent_at));
+  const last = runs.at(-1);
+  if (!last || now.getTime() - new Date(last.sent_at).getTime() > NIGHTLY_MAX_AGE_MS) {
+    return [result('integration', 'ran', 'fail', 'No Integration Check result in the last 26 h')];
+  }
+  if (String(last.content).startsWith('✅')) return [result('integration', 'latest', 'pass', `Passed at ${sfTime(last.sent_at)}`)];
+  const issues = bulletLines(last.content);
+  if (issues.length === 0) return [result('integration', 'latest', 'warn', `Issues at ${sfTime(last.sent_at)}: ${String(last.content).slice(0, 160)}`)];
+  return issues.map((line) => result('integration', line, 'warn', `${line} (at ${sfTime(last.sent_at)})`));
+}
+
+/**
+ * sync-reconcile reports: each booking "missing … but their page still opens" is a warn keyed by
+ * its ID (so it ages); "Not applied" lines warn; anything else is info (an action the sync took).
+ */
+export function checkReconcile(messages) {
+  const out = [];
+  const seen = new Set();
+  for (const m of messages.filter((x) => x.job_name === 'sync-reconcile')) {
+    for (const line of bulletLines(m.content)) {
+      if (line.includes('page still opens')) {
+        const ids = line.slice(line.lastIndexOf(':') + 1).split(',').map((s) => s.trim()).filter(Boolean);
+        for (const id of ids) {
+          if (seen.has(`still-opens:${id}`)) continue;
+          seen.add(`still-opens:${id}`);
+          out.push(result('still-opens', id, 'warn', `${id} is missing from the schedule but its page still opens`));
+        }
+      } else if (line.startsWith('Not applied')) {
+        out.push(result('reconcile', line, 'warn', line));
+      } else {
+        out.push(result('reconcile', `${m.sent_at}:${line}`, 'info', line));
+      }
+    }
+  }
+  return out;
+}
+
+/** Alerts to Kate in the window, one warn per job and text (digits ignored, so a daily repeat ages). */
+export function checkAlerts(messages) {
+  return messages.filter((m) => ALERT_JOBS.includes(m.job_name)).map((m) => {
+    const text = bulletLines(m.content).join(' / ') || String(m.content ?? '').split('\n')[0];
+    const key = `${m.job_name}:${text.replace(/\d+/g, '#')}`;
+    return result('alert', key, 'warn', `${m.job_name} at ${sfTime(m.sent_at)}: ${text.slice(0, 200)}`);
+  });
+}
+
+/** Same-dog overlaps among live boardings = fail, one per pair. */
+export function checkOverlaps(boardings) {
+  const out = [];
+  // Stryker disable next-line EqualityOperator: i = length finds no pair (the inner loop doesn't run)
+  for (let i = 0; i < boardings.length; i++) {
+    for (let j = i + 1; j < boardings.length; j++) {
+      const a = boardings[i];
+      const b = boardings[j];
+      if (a.dog_id === b.dog_id && a.arrival_datetime < b.departure_datetime && b.arrival_datetime < a.departure_datetime) {
+        out.push(result('overlap', `${a.external_id}+${b.external_id}`, 'fail', `${a.external_id} and ${b.external_id} overlap for the same dog`));
+      }
+    }
+  }
+  return out.length ? out : [result('overlap', 'none', 'pass', `${boardings.length} live boardings, no same-dog overlap`)];
+}
+
+/** A live boarding not yet over with no rate on the booking or the dog = fail. */
+export function checkRates(boardings, now) {
+  const today = pacificClock(now).date;
+  // Stryker disable next-line MethodExpression: a full timestamp compares to the date the same way as its first 10 characters
+  const missing = boardings.filter((b) => String(b.departure_datetime).slice(0, 10) >= today && !(b.night_rate > 0) && !(b.dog_night_rate > 0));
+  return missing.length
+    ? missing.map((b) => result('rate', b.external_id, 'fail', `${b.external_id} has no night rate`))
+    : [result('rate', 'all', 'pass', 'Every current and upcoming boarding has a rate')];
+}
+
+/**
+ * Live requests (booking_status 'pending'): out of pay until the site moves them. One that has
+ * arrived while still a request = warn (it may be boarding: read its page); later ones = info.
+ */
+export function checkRequests(boardings, now) {
+  const today = pacificClock(now).date;
+  return boardings.filter((b) => b.booking_status === 'pending').map((b) => {
+    const arrival = String(b.arrival_datetime).slice(0, 10);
+    return arrival <= today
+      ? result('request', b.external_id, 'warn', `${b.external_id} arrived ${arrival} and is still a request`)
+      : result('request', b.external_id, 'info', `${b.external_id} is a request, arrives ${arrival}`);
+  });
+}
+
+/** Booking status changes since the last run, and live payments: info only. */
+export function checkChanges(statusChanges, livePayments) {
+  const out = statusChanges.map((c) => result('status-change', `${c.external_id}:${c.seen_at}`, 'info',
+    `${c.external_id} ${c.old_status} → ${c.new_status} (${c.source}, ${sfTime(c.seen_at)})`));
+  out.push(result('payments', 'live', 'info', `${livePayments} live payment(s)`));
+  return out;
+}
+
+/**
+ * Every check on one snapshot.
+ * @param {object} s  { cronRows, siteAccess, queue, messages, boardings, statusChanges, livePayments }
+ * @param {Date} now
+ */
+export function evaluate(s, now) {
+  return [
+    ...checkRosters(s.cronRows, now),
+    ...checkNightly(s.cronRows, now),
+    ...checkScheduleRun(s.cronRows.schedule),
+    ...checkSiteAccess(s.siteAccess, now),
+    ...checkQueue(s.queue),
+    ...checkIntegration(s.messages, now),
+    ...checkReconcile(s.messages),
+    ...checkAlerts(s.messages),
+    ...checkOverlaps(s.boardings),
+    ...checkRates(s.boardings, now),
+    ...checkRequests(s.boardings, now),
+    ...checkChanges(s.statusChanges, s.livePayments),
+  ];
+}
+
+const identity = (r) => `${r.id}:${r.key}`;
+
+/**
+ * Age warnings against the previous run. A warn or fail keeps the first time it was seen (from
+ * the previous run when it was a warn or fail there too, else now). A warn whose first sighting is
+ * WARN_AGE_LIMIT_MS or more before `now` becomes a fail. pass and info carry no first sighting.
+ * @param {object[]} results  from evaluate
+ * @param {{ results: object[] } | null} previous  the last history entry
+ * @param {Date} now
+ */
+export function ageResults(results, previous, now) {
+  // Stryker disable next-line MethodExpression,ArrayDeclaration: an entry without firstSeen maps to undefined, the same as no entry
+  const before = new Map((previous?.results ?? []).filter((r) => r.firstSeen).map((r) => [identity(r), r.firstSeen]));
+  return results.map((r) => {
+    if (r.status !== 'warn' && r.status !== 'fail') return r;
+    const firstSeen = before.get(identity(r)) ?? now.toISOString();
+    if (r.status === 'warn' && now.getTime() - new Date(firstSeen).getTime() >= WARN_AGE_LIMIT_MS) {
+      return { ...r, status: 'fail', aged: true, firstSeen, detail: `${r.detail} (warning open since ${sfTime(firstSeen)}, 48 h or more)` };
+    }
+    return { ...r, firstSeen };
+  });
+}
+
+/** Counts by status, and the exit code: 1 when anything failed. */
+export function summarize(results) {
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, results.filter((r) => r.status === s).length]));
+  return { counts, exitCode: counts.fail > 0 ? 1 : 0 };
+}
