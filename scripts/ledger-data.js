@@ -6,13 +6,12 @@
  *
  * Ledger: notes/LEDGER.md when the private notes are cloned at notes/, else out/LEDGER.md.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { ROOT, privatePath } from './privatePath.js';
 import { parseLedger, summarizeLedger } from '../src/lib/processMetrics.js';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const LEDGER = existsSync(join(ROOT, 'notes')) ? join(ROOT, 'notes/LEDGER.md') : join(ROOT, 'out/LEDGER.md');
+const LEDGER = privatePath('LEDGER.md', 'LEDGER.md');
 
 try {
   const ledger = parseLedger(readFileSync(LEDGER, 'utf8'));

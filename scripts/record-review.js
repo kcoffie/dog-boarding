@@ -8,21 +8,23 @@
  * notes are cloned at notes/, else out/LEDGER.md (both git-ignored).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parseReviewSummary, reviewRow, appendReviewRow, parseLedger } from '../src/lib/processMetrics.js';
+import { dirname } from 'node:path';
+import { ROOT, privatePath } from './privatePath.js';
+import { parseReviewSummary, reviewRow, appendReviewRow, parseLedger, reviewDate, isRepeatReview } from '../src/lib/processMetrics.js';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const LEDGER = existsSync(join(ROOT, 'notes')) ? join(ROOT, 'notes/LEDGER.md') : join(ROOT, 'out/LEDGER.md');
+const LEDGER = privatePath('LEDGER.md', 'LEDGER.md');
 
 try {
   const file = process.argv[2];
   const text = readFileSync(file && file !== '-' ? file : 0, 'utf8');
   const summary = parseReviewSummary(text);
-  // The date the review is recorded, in San Francisco
-  const date = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }).slice(5);
   const before = existsSync(LEDGER) ? readFileSync(LEDGER, 'utf8') : '# Ledger\n';
-  const after = appendReviewRow(before, reviewRow(summary, date));
+  const row = reviewRow(summary, reviewDate(new Date()));
+  if (existsSync(LEDGER) && isRepeatReview(before, row)) {
+    console.error(`[ledger:review] the last review row is already this one: not added again (${row})`);
+    process.exit(1);
+  }
+  const after = appendReviewRow(before, row);
   if (existsSync(LEDGER)) parseLedger(after); // a broken ledger is never written
   mkdirSync(dirname(LEDGER), { recursive: true });
   writeFileSync(LEDGER, after);

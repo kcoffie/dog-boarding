@@ -19,7 +19,7 @@ export const MUTATION_MAX_AGE_MS = 8 * 24 * HOUR_MS;
 /** A drop of at least this many points versus the previous scored run = warn (smaller = info). */
 export const MUTATION_DROP_POINTS = 1;
 
-// Stryker disable next-line Regex: the score line and the "All files" row are found without anchors, so codes left in the text change nothing read
+// Stryker disable next-line Regex: Stryker prints colour codes only around its log-level tag, before the score text, and the score line and "All files" row are found without anchors; the test's code inside the row is the stricter case
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;]*m/g;
 
@@ -51,15 +51,17 @@ export function parseMutationLog(text) {
  *   finished Mutation runs on main, any order
  * @param {Date} now
  * @param {string|null} [readError]  why the runs couldn't be read, if they couldn't
+ * @param {number[]} [unread]  runs whose log couldn't be read this time (not cached)
  * @returns {{ results: object[], metric: object|null }}
  */
-export function checkMutation(runs, now, readError = null) {
+export function checkMutation(runs, now, readError = null, unread = []) {
   const r = (key, status, detail) => ({ id: 'mutation', key, status, detail });
   if (readError) return { results: [r('read', 'warn', `Mutation runs couldn't be read: ${readError}`)], metric: null };
+  const notRead = unread.map((id) => r(`unread:${id}`, 'warn', `Mutation run ${id}'s log couldn't be read (tried again next check)`));
   const sorted = [...runs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  if (!sorted.length) return { results: [r('none', 'warn', 'No finished Mutation run found')], metric: null };
+  if (!sorted.length) return { results: [...notRead, r('none', 'warn', 'No finished Mutation run found')], metric: null };
 
-  const results = [];
+  const results = [...notRead];
   const latest = sorted[0];
   if (now.getTime() - Date.parse(latest.at) > MUTATION_MAX_AGE_MS) {
     results.push(r('age', 'warn', `No Mutation run in 8 days (last ${sfTime(latest.at)})`));
@@ -86,6 +88,61 @@ export function checkMutation(runs, now, readError = null) {
   return { results, metric };
 }
 
+/**
+ * The cached record for one finished Mutation run after trying to read its log, or null when it
+ * must not be cached (the next check tries again).
+ * - A score read: cached with it.
+ * - No job, or the log is gone (HTTP 404 or 410): cached with no score, never read again.
+ * - The log read but holding no final score: cached with no score (a finished log doesn't change).
+ * - Any other failure to read the log (network, 5xx, rate limit, not ready yet): not cached.
+ * @param {{ id: number, created_at: string, event: string, conclusion: string, head_sha: string }} run  from the GitHub API
+ * @param {{ noJob?: boolean, log?: string, httpStatus?: number|null }} read
+ * @returns {object|null}
+ */
+export function mutationRunRecord(run, { noJob = false, log = null, httpStatus = null } = {}) {
+  const base = { id: run.id, at: run.created_at, event: run.event, conclusion: run.conclusion, sha: run.head_sha.slice(0, 7), score: null };
+  if (noJob || httpStatus === 404 || httpStatus === 410) return base;
+  if (log == null) return null;
+  return { ...base, ...parseMutationLog(log) };
+}
+
+/**
+ * The runs to judge (in the API's order) and the cache to write back: cached records are reused,
+ * fresh ones added, the rest left for the next check.
+ * @param {object[]} listed  runs from the API
+ * @param {object[]} cache  the cached records
+ * @param {(run: object) => object|null} read  the record for a run not cached (mutationRunRecord's result)
+ * @returns {{ runs: object[], cache: object[], unread: number[] }}  cache sorted oldest first
+ */
+export function mergeMutationRuns(listed, cache, read) {
+  const known = new Map(cache.map((r) => [r.id, r]));
+  const runs = [];
+  const unread = [];
+  for (const run of listed) {
+    if (!known.has(run.id)) {
+      const record = read(run);
+      if (record == null) {
+        unread.push(run.id);
+        continue;
+      }
+      known.set(run.id, record);
+    }
+    runs.push(known.get(run.id));
+  }
+  return { runs, unread, cache: [...known.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
+}
+
+/**
+ * One `check:daily` history line: time, counts, every result, and the metrics recorded with them.
+ * @param {Date} now
+ * @param {object} counts
+ * @param {object[]} results
+ * @param {object|null} mutation  checkMutation's metric
+ */
+export function historyEntry(now, counts, results, mutation) {
+  return { at: now.toISOString(), counts, results, metrics: { mutation } };
+}
+
 // ---- Reviewer summary block ----
 
 export const VERDICTS = ['approve', 'changes-requested'];
@@ -107,6 +164,7 @@ export function parseReviewSummary(text) {
     if (line.trim() === '' || line.trim().startsWith('```')) break;
     const m = line.match(/^\s*([a-z_]+)\s*:\s*(.*?)\s*$/);
     if (!m) throw new Error(`summary line isn't "key: value": ${line}`);
+    if (m[1] in fields) throw new Error(`summary repeats ${m[1]}`);
     fields[m[1]] = m[2];
   }
   for (const k of ['ref', 'verdict', 'must', 'should', 'nit', 'roster_pay']) {
@@ -133,7 +191,8 @@ export const LEDGER_COLUMNS = {
   promises: ['Ref', 'Due', 'Shipped', 'On time'],
   reviews: ['Date', 'Ref', 'Verdict', 'Must', 'Should', 'Nit', 'Roster/pay'],
 };
-const SECTIONS = { Defects: 'defects', 'Promises (dated high-priority work)': 'promises', Reviews: 'reviews' };
+/** A level-2 heading starts a section by its first word ("## Promises (dated …)" = promises). */
+const SECTIONS = { Defects: 'defects', Promises: 'promises', Reviews: 'reviews' };
 
 // Stryker disable next-line Regex: every table line starts with "|" (checked before), so dropping the first "|" anywhere = dropping the leading one
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
@@ -155,7 +214,7 @@ export function parseLedger(md) {
     // Any heading ends the table above it; only a level-2 heading starts a ledger section
     const heading = line.match(/^(#+)\s+(.*?)\s*$/);
     if (heading) {
-      section = heading[1] === '##' ? SECTIONS[heading[2]] ?? null : null;
+      section = heading[1] === '##' ? SECTIONS[heading[2].split(/[\s(]/)[0]] ?? null : null;
       header = null;
       return;
     }
@@ -202,6 +261,30 @@ export function summarizeLedger({ defects, promises, reviews }) {
     reviewsWithMust: reviews.filter((r) => Number(r.Must) > 0).length,
   };
 }
+
+/**
+ * A review's ledger date: the San Francisco day, 'MM-DD'.
+ * @param {Date} now
+ */
+export function reviewDate(now) {
+  // real-moment: when the review is recorded
+  return now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }).slice(5);
+}
+
+/**
+ * Whether the Reviews table's last row is this row already (a double run; a second review of the
+ * same ref after fixes has other counts or another date).
+ * @param {string} md
+ * @param {string} row
+ */
+export function isRepeatReview(md, row) {
+  const rows = parseLedger(md).reviews;
+  if (!rows.length) return false;
+  const last = rows.at(-1);
+  return reviewRowOf(last) === row;
+}
+
+const reviewRowOf = (o) => `| ${['Date', 'Ref', 'Verdict', 'Must', 'Should', 'Nit', 'Roster/pay'].map((k) => o[k]).join(' | ')} |`;
 
 /**
  * The ledger row for a review summary.

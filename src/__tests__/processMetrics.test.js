@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseMutationLog, checkMutation, parseReviewSummary, parseLedger, summarizeLedger, reviewRow, appendReviewRow,
-  MUTATION_MAX_AGE_MS, MUTATION_DROP_POINTS,
+  MUTATION_MAX_AGE_MS, MUTATION_DROP_POINTS, mutationRunRecord, mergeMutationRuns, historyEntry, reviewDate, isRepeatReview,
 } from '../lib/processMetrics.js';
 
 const at = (iso) => new Date(iso);
@@ -329,3 +329,92 @@ describe('input as people and tools really write it', () => {
     expect(sub.indexOf('## Reviews')).toBeGreaterThan(sub.indexOf('### Promises'));
   });
 });
+
+describe('mutation run cache (read each log once, retry what failed)', () => {
+  const apiRun = (id, created_at, conclusion = 'success') => ({ id, created_at, event: 'push', conclusion, head_sha: 'abcdef1234567' });
+  const LOG = 'All files | 69.76 | 78.90 | 8014 | 20 | 2148 | 1334 | 6 |\nFinal mutation score of 69.76 is greater than or equal to break threshold 50';
+
+  it('a log with a score is cached with it', () => {
+    expect(mutationRunRecord(apiRun(5, '2026-12-02T21:15:39Z'), { log: LOG })).toEqual({
+      id: 5, at: '2026-12-02T21:15:39Z', event: 'push', conclusion: 'success', sha: 'abcdef1', score: 69.76, threshold: 50, killed: 8014, timeout: 20, survived: 2148, noCoverage: 1334,
+    });
+  });
+  it('a run with no job is cached with no score', () => {
+    expect(mutationRunRecord(apiRun(5, '2026-12-02T21:15:39Z', 'cancelled'), { noJob: true })).toEqual({
+      id: 5, at: '2026-12-02T21:15:39Z', event: 'push', conclusion: 'cancelled', sha: 'abcdef1', score: null,
+    });
+  });
+  it.each([404, 410])('a log that is gone (HTTP %i) is cached with no score', (httpStatus) => {
+    expect(mutationRunRecord(apiRun(5, '2026-12-02T21:15:39Z'), { httpStatus }).score).toBeNull();
+  });
+  it.each([null, 500, 403, 429])('a log that failed to read (HTTP %s) is not cached', (httpStatus) => {
+    expect(mutationRunRecord(apiRun(5, '2026-12-02T21:15:39Z'), { httpStatus })).toBeNull();
+  });
+  it('a finished log with no final score is cached with no score', () => {
+    expect(mutationRunRecord(apiRun(5, '2026-12-02T21:15:39Z', 'cancelled'), { log: 'Stryker started' }).score).toBeNull();
+  });
+  it('a cached run is not read again; a new one is read and cached, oldest first', () => {
+    const reads = [];
+    const cached = { id: 1, at: '2026-12-01T00:00:00Z', score: 68 };
+    const out = mergeMutationRuns([apiRun(2, '2026-12-02T00:00:00Z'), apiRun(1, '2026-12-01T00:00:00Z')], [cached], (run) => {
+      reads.push(run.id);
+      return { id: run.id, at: run.created_at, score: 70 };
+    });
+    expect(reads).toEqual([2]);
+    expect(out.runs.map((r) => r.id)).toEqual([2, 1]);
+    expect(out.cache.map((r) => r.id)).toEqual([1, 2]);
+    expect(out.unread).toEqual([]);
+  });
+  it('the cache is written oldest first even when an older run is read after a newer cached one', () => {
+    const out = mergeMutationRuns([apiRun(1, '2026-11-01T00:00:00Z')], [{ id: 3, at: '2026-12-03T00:00:00Z', score: 70 }, { id: 2, at: '2026-12-02T00:00:00Z', score: 69 }],
+      (run) => ({ id: run.id, at: run.created_at, score: 66 }));
+    expect(out.cache.map((r) => r.id)).toEqual([1, 2, 3]);
+  });
+  it('a run whose log failed is left out of the cache and the runs, and named as unread', () => {
+    const out = mergeMutationRuns([apiRun(3, '2026-12-03T00:00:00Z'), apiRun(2, '2026-12-02T00:00:00Z')], [{ id: 2, at: '2026-12-02T00:00:00Z', score: 69 }], () => null);
+    expect(out.unread).toEqual([3]);
+    expect(out.runs.map((r) => r.id)).toEqual([2]);
+    expect(out.cache.map((r) => r.id)).toEqual([2]);
+  });
+  it('cached runs no longer listed stay in the cache (the score over time)', () => {
+    const out = mergeMutationRuns([], [{ id: 1, at: '2026-11-01T00:00:00Z', score: 66 }], () => null);
+    expect(out.cache).toHaveLength(1);
+    expect(out.runs).toEqual([]);
+  });
+  it('an unread run is a warn, and the scored runs still compare', () => {
+    const { results } = checkMutation([run(2, '2026-12-02T21:15:39Z', 69.76)], NOW, null, [3]);
+    expect(results).toEqual([
+      { id: 'mutation', key: 'unread:3', status: 'warn', detail: "Mutation run 3's log couldn't be read (tried again next check)" },
+      { id: 'mutation', key: 'score', status: 'pass', detail: 'Mutation score 69.76% at 12/02, 13:15' },
+    ]);
+  });
+  it('an unread run with nothing else listed warns twice: unread, and no finished run', () => {
+    expect(checkMutation([], NOW, null, [3]).results.map((r) => r.key)).toEqual(['unread:3', 'none']);
+  });
+  it('each history line carries the mutation metric with the time, counts and results', () => {
+    expect(historyEntry(NOW, { pass: 1 }, [{ id: 'x' }], { score: 69.76 })).toEqual({
+      at: '2026-12-03T20:00:00.000Z', counts: { pass: 1 }, results: [{ id: 'x' }], metrics: { mutation: { score: 69.76 } },
+    });
+  });
+});
+
+describe('review follow-ups', () => {
+  it('the review date is the San Francisco day (07:30Z on 12-04 is still 12-03)', () => {
+    expect(reviewDate(at('2026-12-04T07:30:00Z'))).toBe('12-03');
+    expect(reviewDate(at('2026-12-04T08:00:00Z'))).toBe('12-04');
+  });
+  it('a repeated key in the summary is an error', () => {
+    expect(() => parseReviewSummary('REVIEW-SUMMARY\nref: a\nref: b\n')).toThrow('summary repeats ref');
+  });
+  it('a known section under a shorter heading ("## Promises") is still read', () => {
+    expect(parseLedger(LEDGER.replace('## Promises (dated high-priority work)', '## Promises')).promises).toHaveLength(3);
+  });
+  it('the same review row twice in a row is a repeat; other counts or no reviews are not', () => {
+    const row = '| 12-03 | PR #8 | approve | 0 | 0 | 0 | no |';
+    const once = appendReviewRow(LEDGER, row);
+    expect(isRepeatReview(once, row)).toBe(true);
+    expect(isRepeatReview(once, '| 12-03 | PR #8 | approve | 0 | 1 | 0 | no |')).toBe(false);
+    expect(isRepeatReview(LEDGER, row)).toBe(false);
+  });
+});
+
