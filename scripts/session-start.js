@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './privatePath.js';
-import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState } from '../src/lib/sessionRitual.js';
+import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState, pullPlan, startExit } from '../src/lib/sessionRitual.js';
 
 const NOTES = join(ROOT, 'notes');
 const HANDOFF = join(NOTES, 'SESSION_HANDOFF.md');
@@ -33,18 +33,19 @@ if (existsSync(NOTES)) {
   step('notes pull', 'info', 'no notes/ (private notes not cloned)');
 }
 const repo = gitState(run('git', ['status', '--porcelain=v1', '--branch']).out);
-if (repo.branch === 'main') {
+if (pullPlan(repo.branch) === 'pull') {
   const r = run('git', ['pull', '--ff-only', '-q']);
   step('main pull', r.code ? 'fail' : 'pass', r.code ? r.out.split('\n')[0] : run('git', ['log', '--oneline', '-1']).out);
 } else {
-  run('git', ['fetch', '-q']);
-  step('main pull', 'info', `on ${repo.branch}, not main: fetched only${repo.changed.length ? `; ${repo.changed.length} uncommitted` : ''}`);
+  const r = run('git', ['fetch', '-q']);
+  const uncommitted = repo.changed.length ? `; ${repo.changed.length} uncommitted` : '';
+  step('main pull', r.code ? 'fail' : 'info', r.code ? `on ${repo.branch}: fetch failed (${r.out.split('\n')[0]})` : `on ${repo.branch}, not main: fetched only${uncommitted}`);
 }
 
 // 2. Suite against the baseline the handoff recorded
 const next = existsSync(HANDOFF) ? currentNextSession(readFileSync(HANDOFF, 'utf8')) : null;
 const suite = run('npx', ['vitest', 'run']);
-const verdict = compareSuite(vitestSummary(suite.out), next ? baselineFrom(next.body) : null);
+const verdict = compareSuite(vitestSummary(suite.out), next ? baselineFrom(next.body) : null, suite.code);
 step('tests', verdict.status, verdict.detail);
 
 // 3. Production checks and the ledger (their own output is printed as is)
@@ -60,4 +61,4 @@ else console.log('\n[session:start] no "▶ Next session" section found in notes
 
 console.log('\n[session:start] summary');
 for (const s of summary) console.log(`  ${s.status.padEnd(4)} ${s.name}${s.detail ? `: ${s.detail}` : ''}`);
-process.exit(summary.some((s) => s.status === 'fail') ? 1 : 0);
+process.exit(startExit(summary));

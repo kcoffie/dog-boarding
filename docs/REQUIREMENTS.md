@@ -1801,10 +1801,10 @@ Each working session started and ended with the same long prompt, pasted by hand
 **Acceptance Criteria:**
 - **Current plan:** the handoff's current section is the first heading `## ▶ Next session…` (a superseded one is headed `## (superseded) ▶ …` and never matches), up to the next `## ` heading. None = no plan, said so
 - **Baseline:** the first "N passed / M skipped" in that section (bold marks ignored); none = no baseline
-- **Suite:** read from vitest's "Tests" summary line (passed, failed, skipped; colour codes ignored). No summary, any failure, or fewer passed than the baseline = fail; no baseline = info; else pass
-- **session:start** pulls the private notes and pulls `main` only when `main` is checked out (else fetches and says which branch), runs the suite, `check:daily`, `check:deploy` and `ledger:data`, prints the current plan, and ends with one line per step. A failing step doesn't stop the others; any fail exits 1
-- **Open work** (from `git status --porcelain=v1 --branch`): uncommitted files (up to 5 named), a branch with no upstream, commits ahead of the upstream: one line each, for the repo and for the private notes
-- **session:end** lists open work, open PRs, a ledger that doesn't parse, and when `check:daily` last ran (San Francisco time); anything open exits 1
+- **Suite:** read from vitest's "Tests" summary line (passed, failed, skipped; colour codes ignored), its "Test Files … N failed" line (a file that couldn't load) and its "Errors N error(s)" line (unhandled errors), and vitest's exit code. No Tests line, a failed test, a failed file, an error, a non-zero exit, or fewer passed than the baseline = fail; no baseline = info; else pass. The baseline is main's suite after the last merge
+- **session:start** pulls the private notes and pulls `main` only when `main` is checked out (else fetches and says which branch; a failed fetch = fail), runs the suite, `check:daily`, `check:deploy` and `ledger:data`, prints the current plan, and ends with one line per step. A failing step doesn't stop the others; any fail exits 1
+- **Open work** (from `git status --porcelain=v1 --branch`, stdout only): uncommitted files (up to 5 named), a branch with no upstream, commits ahead of the upstream: one line each, for the repo and for the private notes. A `git status` that fails is open work naming the error, never clean
+- **session:end** writes nothing (the ledger is checked with `ledger:data --check`). Open work or a ledger that doesn't parse = open, exit 1. Open PRs are listed only (dependency PRs are always open; a failed list is printed, not counted). It says how long ago `check:daily` last ran ("N h ago" under 2 days, else "N d ago"). It is the session's last step, after the notes are pushed
 - The skills hold no client, pet, staff or business names; anything private is read from `notes/SESSION_RITUAL.md`
 
 **Tests:** `src/__tests__/sessionRitual.test.js`

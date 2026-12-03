@@ -10,7 +10,7 @@ The routine that used to be pasted at the end of each session. The mechanical ch
 ## 1. Close the work
 1. Every green chunk is committed and pushed on its branch (never on `main`; `type: description (#issue)`; no AI attribution).
 2. A PR that's ready: the reviewer has run, its summary recorded (`npm run ledger:review -- <file>`), CI green. Merge only when the owner says so; after a merge, `npm run check:deploy`.
-3. Run `npm run session:end`. Anything it lists as still open is either finished now or written into the handoff as open, with why.
+3. Anything left unfinished (a branch, an open PR) is written into the handoff as open, with why.
 
 ## 2. Update the private notes
 - **Ledger** (`notes/LEDGER.md`): a row for every defect found this session and every dated fix shipped; `npm run ledger:data` must pass.
@@ -18,12 +18,15 @@ The routine that used to be pasted at the end of each session. The mechanical ch
 - **Handoff** (`notes/SESSION_HANDOFF.md`):
   - Update "Last updated" at the top.
   - Mark the previous "▶ Next session" heading `(superseded)`.
-  - Write a new `## ▶ Next session (written end of session N, date ~time PT)` section: state (main's commit, suite baseline as "N passed / M skipped", open PRs), then numbered steps in priority order, each with what "done" means and anything to re-check by date.
+  - Write a new `## ▶ Next session (written end of session N, date ~time PT)` section: state (main's commit, the suite baseline as "N passed / M skipped" — **main's** suite after the last merge, not a feature branch's — open PRs), then numbered steps in priority order, each with what "done" means and anything to re-check by date.
   - Add a short `## Session N` record of what happened.
 - Commit and push the notes. The handoff, the check history and the ledger go together.
 
 ## 3. Memory
 Update the project memories that changed (state, decisions, new feedback). Don't duplicate what the handoff or repo already records.
 
-## 4. The next prompt
+## 4. Last: confirm nothing is left behind
+Run `npm run session:end` **after** the notes are pushed. It lists uncommitted or unpushed work in the repo and the notes, and a ledger that doesn't parse (it writes nothing). Fix anything it lists and run it again until it exits 0, or tell the owner what stays open and why. Open PRs are listed for the handoff, not counted.
+
+## 5. The next prompt
 Give the owner the prompt for the next session. With this skill in place it is short: `/session-start` plus anything the handoff can't know (for example "planning session" or a date to watch). Say in one line what the next session will start with.

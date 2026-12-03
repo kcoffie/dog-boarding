@@ -9,11 +9,11 @@ The routine that used to be pasted as a long prompt at the start of each session
 
 ## 1. Context first
 1. Read your memory index and the memories it points to for this project.
-2. If `notes/SESSION_RITUAL.md` exists (private notes, cloned at `notes/`), read it now and follow its **Start** section alongside this one. It wins where the two differ. If `notes/` is missing, clone the private notes repo there (the handoff in memory names it) or ask.
+2. If `notes/SESSION_RITUAL.md` exists (private notes, cloned at `notes/`), read it now and follow its **Start** section alongside this one. It wins where the two differ. If `notes/` is missing, clone the private notes repo there (the private-notes memory names it) or ask.
 3. Read `docs/ENGINEERING_PROCESS.md` if it isn't already in context this session.
 
 ## 2. One command
-From the repo root: `npm run session:start`. It pulls the notes and `main` (only when on `main`), runs the suite against the baseline the last handoff recorded, runs `check:daily`, `check:deploy` and `ledger:data`, and prints the handoff's current "▶ Next session" steps. It takes a few minutes; run it in the background and read its summary when it ends.
+From the repo root: `npm run session:start`. It pulls the notes and `main` (only when on `main`), runs the suite against the baseline the last handoff recorded (main's suite after the last merge; on a feature branch with new tests the count is higher, which passes), runs `check:daily`, `check:deploy` and `ledger:data`, and prints the handoff's current "▶ Next session" steps. It takes a few minutes; run it in the background and read its summary when it ends.
 
 ## 3. Read the summary, dig only where it isn't pass
 - **Report any `fail` first**, above all a roster window or anything that can make a roster or pay wrong. Those are high priority with their own date (triage rule).
