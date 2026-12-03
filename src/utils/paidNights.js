@@ -9,6 +9,8 @@ import { BUSINESS_TIME_ZONE } from './siteClock';
 // SQLSTATEs raised by migration 032's triggers (not `PT…`, which PostgREST reads as HTTP statuses).
 export const NIGHT_PAID_CODE = 'QB001';
 export const NIGHT_CHANGED_CODE = 'QB002';
+/** Set by the app, not the database: a night edit that matched no row (#396). */
+export const NIGHT_GONE_CODE = 'NIGHT_GONE';
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
 
@@ -16,6 +18,7 @@ export const NIGHT_PAID_MESSAGE = 'This night is paid. Delete the payment to cha
 export const NIGHT_TAKEN_MESSAGE = 'Someone else just set this night. The page has been refreshed.';
 export const NIGHT_CHANGED_MESSAGE =
   'A night changed since this page loaded (reassigned, or "worked following day" changed). The page has been refreshed: check the amounts and pay again.';
+export const NIGHT_GONE_MESSAGE = 'This night changed in another tab. The page has been refreshed.';
 export const EMPLOYEE_HAS_PAYMENTS_MESSAGE = 'This employee has payments, so they can only be deactivated.';
 
 /**
@@ -47,6 +50,7 @@ export function employeeHasPayments(employeeId, payments, deletedPayments) {
 export function nightWriteMessage(err) {
   if (err?.code === NIGHT_PAID_CODE) return NIGHT_PAID_MESSAGE;
   if (err?.code === UNIQUE_VIOLATION) return NIGHT_TAKEN_MESSAGE;
+  if (err?.code === NIGHT_GONE_CODE) return NIGHT_GONE_MESSAGE;
   return err?.message || 'The change was not saved.';
 }
 

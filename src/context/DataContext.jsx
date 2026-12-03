@@ -13,6 +13,7 @@ import {
   paymentSaveMessage,
   employeeDeleteMessage,
   NIGHT_PAID_CODE,
+  NIGHT_GONE_CODE,
   NIGHT_CHANGED_CODE,
 } from '../utils/paidNights';
 import { supabase } from '../lib/supabase';
@@ -185,9 +186,10 @@ export function DataProvider({ children }) {
     }
   };
 
-  // A paid night (QB001) or a night another tab just set (23505): refresh, then say so in words.
+  // A paid night (QB001), a night another tab just set (23505) or one that changed since the page
+  // loaded (NIGHT_GONE, #396): refresh, then say so in words.
   const nightWriteError = async (err) => {
-    if (err?.code === NIGHT_PAID_CODE || err?.code === '23505') await refreshNightsAndPayments();
+    if (err?.code === NIGHT_PAID_CODE || err?.code === '23505' || err?.code === NIGHT_GONE_CODE) await refreshNightsAndPayments();
     return new Error(nightWriteMessage(err), { cause: err });
   };
 

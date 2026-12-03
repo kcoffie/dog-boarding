@@ -22,7 +22,8 @@ vi.mock('../../lib/supabase', () => ({
         })),
       })),
       delete: vi.fn(() => ({
-        eq: vi.fn(() => Promise.resolve({ error: null })),
+        // The deleted row comes back (#396: a delete that matches no row is refused)
+        eq: vi.fn(() => ({ select: vi.fn(() => Promise.resolve({ data: [{ id: 'assign-1' }], error: null })) })),
       })),
     })),
   },
