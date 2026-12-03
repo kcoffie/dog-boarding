@@ -14,6 +14,8 @@
 
 **Process ledger (#407, REQ-663):** the reviewer agent ends each review with a `REVIEW-SUMMARY` block (`.claude/agents/reviewer.md`). Save the review to a file and run `npm run ledger:review -- <file>` to add it to the ledger's Reviews table. `npm run ledger:data` checks every ledger table (a malformed row stops it, naming the line) and writes `ledger.json` with the totals. Both use `notes/LEDGER.md` (private notes) or `out/LEDGER.md`.
 
+**Session start and end (#409, REQ-664):** `npm run session:start` pulls the private notes (and `main` when it's checked out), runs the suite against the baseline in the handoff's current "▶ Next session" section, then `check:daily`, `check:deploy` and `ledger:data`, prints that section, and ends with one line per step (exit 1 on any fail). `npm run session:end` (the last step, after the notes are pushed; writes nothing) lists uncommitted or unpushed work in the repo and the notes and a ledger that doesn't parse (exit 1 when any), open PRs (listed only), and how long ago `check:daily` last ran. A suite with a failed test file or an unhandled error fails `session:start` even when its Tests line shows no failures. The judgment steps are the project skills `.claude/skills/session-start` and `session-end`; private details live in `notes/SESSION_RITUAL.md`.
+
 By hand, run these SQL queries in the Supabase dashboard to get a full system status in 30 seconds:
 
 ```sql
