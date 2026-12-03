@@ -144,6 +144,15 @@ describe('REQ-041, REQ-042, REQ-051: DataContext and paid nights (#389)', () => 
       expect(h.refreshNights).toHaveBeenCalledTimes(1);
     });
 
+    it('a network failure (empty code) keeps its own message, with no refresh', async () => {
+      h.setNightAssignment.mockRejectedValue(dbError('', 'TypeError: Failed to fetch'));
+      const data = render();
+      let err;
+      await act(async () => { err = await caught(() => data.current.setNightAssignment('2026-11-03', 'Blake')); });
+      expect(err?.message).toBe('TypeError: Failed to fetch');
+      expect(h.refreshNights).not.toHaveBeenCalled();
+    });
+
     it('any other error is passed on as it is, with no refresh', async () => {
       h.setNightAssignment.mockRejectedValue(dbError('42501', 'permission denied'));
       const data = render();

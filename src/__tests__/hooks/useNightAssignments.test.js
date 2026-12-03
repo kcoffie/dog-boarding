@@ -14,7 +14,8 @@ vi.mock('../../lib/supabase', () => ({
     from: vi.fn(() => ({
       select: vi.fn(() => Promise.resolve(mockSupabaseData)),
       update: vi.fn(() => ({
-        eq: vi.fn(() => Promise.resolve({ error: null })),
+        // The changed row comes back (#396: an update that matches no row is refused)
+        eq: vi.fn(() => ({ select: vi.fn(() => Promise.resolve({ data: [{ id: 'assign-1', employee_id: 'emp-1', worked_following_day: null }], error: null })) })),
       })),
       insert: vi.fn(() => ({
         select: vi.fn(() => ({

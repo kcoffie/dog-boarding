@@ -343,7 +343,7 @@ Users can assign employees to overnight shifts.
 - Selection persists after page refresh
 - Error feedback shown if save fails, for the employee and for "worked following day" alike, with the reason in words
 - One assignment per night: a second row for a night is refused by the database (#389, migration 032)
-- A night edit (employee, clearing, "worked following day") that changes no row, because the night was cleared, re-set or removed since the page loaded, is not shown as saved: the nights and payments are refreshed and "This night changed in another tab. The page has been refreshed." is shown (#396). A write that changes the row behaves as before
+- A night edit (employee, clearing, "worked following day") that changes no row, because the night was cleared, re-set or removed since the page loaded, is not shown as saved: the nights and payments are refreshed and "This night changed in another tab. The page has been refreshed." is shown (#396). A write that changes the row shows the night as the database saved it, both its employee and its "worked following day" (another tab may have changed the other one)
 - A paid night is locked: shown as the employee with "Paid <date>" and no dropdown or checkbox; the database refuses changing its employee, its "worked following day" or its date, or clearing it, while a live payment covers it (#389, ADR-012)
 
 **Tests:** `src/components/EmployeeDropdown.test.jsx`, `src/__tests__/hooks/useNightAssignments.test.js`, `src/__tests__/hooks/useNightAssignments.noRow.test.js`, `src/__tests__/paidNightsUi.test.jsx`, `src/__tests__/context/DataContext.paidNights.test.jsx`, `src/__tests__/paidNightsMigration.test.js`

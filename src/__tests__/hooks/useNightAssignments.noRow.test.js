@@ -9,7 +9,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 
 // One user object for every render: a new one each time would re-run the fetch effect forever
-const db = vi.hoisted(() => ({ rows: [], changed: [], writes: [], tables: [], error: null, auth: { user: { id: 'u1' } } }));
+// gone: the night was cleared or re-set elsewhere, so a write by its old id changes nothing.
+// otherByDb: what another tab already saved on the row (the database's row, not this tab's).
+const db = vi.hoisted(() => ({ rows: [], gone: true, nullAnswer: false, otherByDb: {}, writes: [], tables: [], error: null, auth: { user: { id: 'u1' } } }));
+const answer = vi.hoisted(() => (id, values) => {
+  if (db.error) return { data: null, error: db.error };
+  if (db.nullAnswer) return { data: null, error: null };
+  if (db.gone) return { data: [], error: null };
+  const row = db.rows.find((r) => r.id === id);
+  return { data: [{ ...row, ...db.otherByDb, ...values }], error: null };
+});
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => db.auth }));
 
 vi.mock('../../lib/supabase', () => ({
@@ -20,7 +29,7 @@ vi.mock('../../lib/supabase', () => ({
         eq: vi.fn((col, id) => ({
           select: vi.fn((cols) => {
             db.writes.push({ op: 'update', values, col, id, cols });
-            return Promise.resolve({ data: db.error ? null : db.changed, error: db.error });
+            return Promise.resolve(answer(id, values));
           }),
         })),
       })),
@@ -28,7 +37,7 @@ vi.mock('../../lib/supabase', () => ({
         eq: vi.fn((col, id) => ({
           select: vi.fn((cols) => {
             db.writes.push({ op: 'delete', col, id, cols });
-            return Promise.resolve({ data: db.error ? null : db.changed, error: db.error });
+            return Promise.resolve(answer(id, {}));
           }),
         })),
       })),
@@ -56,21 +65,23 @@ describe('REQ-033: a night edit that matches no row is not shown as saved (#396)
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     db.rows = [{ id: 'n1', date: '2026-12-01', employee_id: 'e1', worked_following_day: null }];
-    db.changed = [];
+    db.gone = true;
+    db.nullAnswer = false;
+    db.otherByDb = {};
     db.writes = [];
     db.tables = [];
     db.error = null;
   });
 
   it('reassigning: the update asks for the changed row back by the night\'s id', async () => {
-    db.changed = [{ id: 'n1' }];
+    db.gone = false;
     const result = await loaded();
     await act(async () => { await result.current.setNightAssignment('2026-12-01', 'Blake'); });
-    expect(db.writes).toEqual([{ op: 'update', values: { employee_id: 'e2' }, col: 'id', id: 'n1', cols: 'id' }]);
+    expect(db.writes).toEqual([{ op: 'update', values: { employee_id: 'e2' }, col: 'id', id: 'n1', cols: 'id, employee_id, worked_following_day' }]);
   });
 
   it('reassigning, one row changed: shown as saved', async () => {
-    db.changed = [{ id: 'n1' }];
+    db.gone = false;
     const result = await loaded();
     await act(async () => { await result.current.setNightAssignment('2026-12-01', 'Blake'); });
     expect(result.current.getNightAssignment('2026-12-01')).toBe('Blake');
@@ -85,7 +96,7 @@ describe('REQ-033: a night edit that matches no row is not shown as saved (#396)
   });
 
   it('clearing: the delete asks for the deleted row back by the night\'s id', async () => {
-    db.changed = [{ id: 'n1' }];
+    db.gone = false;
     const result = await loaded();
     await act(async () => { await result.current.setNightAssignment('2026-12-01', ''); });
     expect(db.writes).toEqual([{ op: 'delete', col: 'id', id: 'n1', cols: 'id' }]);
@@ -100,18 +111,42 @@ describe('REQ-033: a night edit that matches no row is not shown as saved (#396)
   });
 
   it('a null answer (no rows) counts as no row changed', async () => {
-    db.changed = null;
+    db.gone = false;
+    db.nullAnswer = true;
     const result = await loaded();
     const err = await caught(() => result.current.setNightAssignment('2026-12-01', 'Blake'));
     expect(err?.code).toBe(NIGHT_GONE_CODE);
   });
 
   it('"worked following day", one row changed: shown as saved, asked back by id', async () => {
-    db.changed = [{ id: 'n1' }];
+    db.gone = false;
     const result = await loaded();
     await act(async () => { await result.current.setWorkedFollowingDay('2026-12-01', true); });
-    expect(db.writes).toEqual([{ op: 'update', values: { worked_following_day: true }, col: 'id', id: 'n1', cols: 'id' }]);
+    expect(db.writes).toEqual([{ op: 'update', values: { worked_following_day: true }, col: 'id', id: 'n1', cols: 'id, employee_id, worked_following_day' }]);
     expect(result.current.getWorkedFollowingDay('2026-12-01')).toBe(true);
+  });
+
+  it('reassigning shows "worked following day" as the database has it (another tab ticked it)', async () => {
+    db.gone = false;
+    db.otherByDb = { worked_following_day: true };
+    const result = await loaded();
+    await act(async () => { await result.current.setNightAssignment('2026-12-01', 'Blake'); });
+    expect([result.current.getNightAssignment('2026-12-01'), result.current.getWorkedFollowingDay('2026-12-01')]).toEqual(['Blake', true]);
+  });
+
+  it('ticking shows the employee as the database has it (another tab reassigned the night)', async () => {
+    db.gone = false;
+    db.otherByDb = { employee_id: 'e2' };
+    const result = await loaded();
+    await act(async () => { await result.current.setWorkedFollowingDay('2026-12-01', true); });
+    expect([result.current.getNightAssignment('2026-12-01'), result.current.getWorkedFollowingDay('2026-12-01')]).toEqual(['Blake', true]);
+  });
+
+  it('the saved row keeps its date on screen', async () => {
+    db.gone = false;
+    const result = await loaded();
+    await act(async () => { await result.current.setNightAssignment('2026-12-01', 'Blake'); });
+    expect(result.current.nightAssignments.map((a) => a.date)).toEqual(['2026-12-01']);
   });
 
   it('"worked following day", no row changed: refused with the night-gone code, unticked on screen', async () => {
@@ -128,7 +163,7 @@ describe('REQ-033: a night edit that matches no row is not shown as saved (#396)
         { id: 'n1', date: '2026-12-01', employee_id: 'e1', worked_following_day: null },
         { id: 'n2', date: '2026-12-02', employee_id: 'e1', worked_following_day: null },
       ];
-      db.changed = [{ id: 'n1' }];
+      db.gone = false;
     });
 
     it('reassigning one night leaves the other nights as they were', async () => {
@@ -150,7 +185,7 @@ describe('REQ-033: a night edit that matches no row is not shown as saved (#396)
     });
 
     it('editing the second night writes that night\'s row, not the first', async () => {
-      db.changed = [{ id: 'n2' }];
+      db.gone = false;
       const result = await loaded();
       await act(async () => {
         await result.current.setNightAssignment('2026-12-02', 'Blake');
