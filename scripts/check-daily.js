@@ -11,13 +11,20 @@
  *
  * Reads named columns only: sync_appointments.raw_data holds client contact details and is never read.
  *
+ * Mutation score (#407, REQ-663): the newest finished runs of the `Mutation` workflow on main, read
+ * with the GitHub CLI (`gh`, signed in: job logs need auth even on a public repo). Each run's
+ * score is parsed from its log once and cached next to the history (mutation-runs.json), which is
+ * also the score's trend over time.
+ *
  * Env (from .env.local): VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
  */
 import { createClient } from '@supabase/supabase-js';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS } from '../src/lib/dailyCheck.js';
+import { parseMutationLog, checkMutation } from '../src/lib/processMetrics.js';
 
 const url = process.env.VITE_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -29,7 +36,10 @@ const db = createClient(url, key);
 const showAll = process.argv.includes('--all');
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HISTORY = existsSync(join(ROOT, 'notes')) ? join(ROOT, 'notes/checks/history.jsonl') : join(ROOT, 'out/check-daily-history.jsonl');
+const MUTATION_CACHE = join(dirname(HISTORY), 'mutation-runs.json');
 const PAGE = 1000; // Supabase's most rows per answer
+/** Finished Mutation runs looked at (each new one costs one log download, ~3 MB). */
+const MUTATION_RUNS = 10;
 
 function must({ data, error, count }, what) {
   if (error) throw new Error(`${what}: ${error.message}`);
@@ -83,12 +93,48 @@ async function snapshot(now, previous) {
   };
 }
 
+function gh(args) {
+  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+/** The newest finished Mutation runs on main, each with its score (cached by run ID). */
+function mutationRuns() {
+  const cache = existsSync(MUTATION_CACHE) ? JSON.parse(readFileSync(MUTATION_CACHE, 'utf8')) : [];
+  const known = new Map(cache.map((r) => [r.id, r]));
+  const list = JSON.parse(gh(['api', `repos/{owner}/{repo}/actions/workflows/mutation.yml/runs?branch=main&status=completed&per_page=${MUTATION_RUNS}`]));
+  const runs = [];
+  for (const run of list.workflow_runs) {
+    if (!known.has(run.id)) {
+      const jobs = JSON.parse(gh(['api', `repos/{owner}/{repo}/actions/runs/${run.id}/jobs`])).jobs;
+      // A cancelled run may have no job or an expired log: recorded with no score, not read again
+      let parsed = null;
+      if (jobs[0]) {
+        try { parsed = parseMutationLog(gh(['api', '--allow-escape-sequences', `repos/{owner}/{repo}/actions/jobs/${jobs[0].id}/logs`])); } catch { parsed = null; }
+      }
+      known.set(run.id, { id: run.id, at: run.created_at, event: run.event, conclusion: run.conclusion, sha: run.head_sha.slice(0, 7), score: null, ...parsed });
+    }
+    runs.push(known.get(run.id));
+  }
+  mkdirSync(dirname(MUTATION_CACHE), { recursive: true });
+  writeFileSync(MUTATION_CACHE, JSON.stringify([...known.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), null, 1) + '\n');
+  return runs;
+}
+
+function readMutation(now) {
+  try {
+    return checkMutation(mutationRuns(), now);
+  } catch (err) {
+    return checkMutation([], now, (err.stderr || err.message).toString().trim().split('\n')[0]);
+  }
+}
+
 const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
 
 (async () => {
   const now = new Date();
   const previous = lastRun();
-  const results = ageResults(evaluate(await snapshot(now, previous), now), previous, now);
+  const mutation = readMutation(now);
+  const results = ageResults([...evaluate(await snapshot(now, previous), now), ...mutation.results], previous, now);
   const { counts, exitCode } = summarize(results);
 
   for (const status of ['fail', 'warn', ...(showAll ? ['info', 'pass'] : [])]) {
@@ -98,7 +144,7 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
   console.log(`\n[check-daily] ${now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT: ${counts.fail} fail, ${counts.warn} warn, ${counts.info} info, ${counts.pass} pass${showAll ? '' : ' (--all lists info and pass)'}`);
 
   mkdirSync(dirname(HISTORY), { recursive: true });
-  appendFileSync(HISTORY, JSON.stringify({ at: now.toISOString(), counts, results }) + '\n');
+  appendFileSync(HISTORY, JSON.stringify({ at: now.toISOString(), counts, results, metrics: { mutation: mutation.metric } }) + '\n');
   console.log(`[check-daily] history: ${HISTORY.slice(ROOT.length + 1)}`);
   process.exit(exitCode);
 })().catch((err) => {

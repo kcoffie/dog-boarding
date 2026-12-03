@@ -15,6 +15,8 @@
     "check:test-pii": "sh scripts/no-test-pii.sh --tracked-tests",
     "check:deploy": "node --env-file-if-exists=.env.local scripts/check-deploy.js",
     "check:daily": "node --env-file-if-exists=.env.local scripts/check-daily.js",
+    "ledger:review": "node scripts/record-review.js",
+    "ledger:data": "node scripts/ledger-data.js",
     "seed": "node scripts/seed-test-data.js",
     "reset-db": "node scripts/reset-test-data.js",
     "seed:staging": "VITE_ENVIRONMENT=staging node scripts/seed-test-data.js",
