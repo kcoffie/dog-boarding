@@ -1,0 +1,29 @@
+---
+name: session-end
+description: End a dog-boarding working session the same way every time. Use when the user says "end the session", "wrap up", "session end", types /session-end, or asks for the handoff and next prompt. Checks nothing is left uncommitted, updates the handoff, plan and ledger, and gives the next prompt.
+---
+
+# Session end (#409, REQ-664)
+
+The routine that used to be pasted at the end of each session. The mechanical check is `npm run session:end`; this skill is the writing. If `notes/SESSION_RITUAL.md` exists, also follow its **End** section (private details live there; the repo is public).
+
+## 1. Close the work
+1. Every green chunk is committed and pushed on its branch (never on `main`; `type: description (#issue)`; no AI attribution).
+2. A PR that's ready: the reviewer has run, its summary recorded (`npm run ledger:review -- <file>`), CI green. Merge only when the owner says so; after a merge, `npm run check:deploy`.
+3. Run `npm run session:end`. Anything it lists as still open is either finished now or written into the handoff as open, with why.
+
+## 2. Update the private notes
+- **Ledger** (`notes/LEDGER.md`): a row for every defect found this session and every dated fix shipped; `npm run ledger:data` must pass.
+- **Sprint plan** (`notes/SPRINT_PLAN.md`): a dated status line at the top; tick milestones that were met.
+- **Handoff** (`notes/SESSION_HANDOFF.md`):
+  - Update "Last updated" at the top.
+  - Mark the previous "▶ Next session" heading `(superseded)`.
+  - Write a new `## ▶ Next session (written end of session N, date ~time PT)` section: state (main's commit, suite baseline as "N passed / M skipped", open PRs), then numbered steps in priority order, each with what "done" means and anything to re-check by date.
+  - Add a short `## Session N` record of what happened.
+- Commit and push the notes. The handoff, the check history and the ledger go together.
+
+## 3. Memory
+Update the project memories that changed (state, decisions, new feedback). Don't duplicate what the handoff or repo already records.
+
+## 4. The next prompt
+Give the owner the prompt for the next session. With this skill in place it is short: `/session-start` plus anything the handoff can't know (for example "planning session" or a date to watch). Say in one line what the next session will start with.

@@ -1793,6 +1793,22 @@ How well the development process works was only known by rebuilding it by hand: 
 
 **Tests:** `src/__tests__/processMetrics.test.js`
 
+### REQ-664: Session start and end as code
+**Added:** v6.12.0 | **Status:** Complete (#409)
+
+Each working session started and ended with the same long prompt, pasted by hand. The mechanical part is now one command each, and the judgment part is a project skill (`.claude/skills/session-start`, `session-end`) that reads its private details from the private notes. Rules: `src/lib/sessionRitual.js`; runners: `scripts/session-start.js`, `scripts/session-end.js`.
+
+**Acceptance Criteria:**
+- **Current plan:** the handoff's current section is the first heading `## ▶ Next session…` (a superseded one is headed `## (superseded) ▶ …` and never matches), up to the next `## ` heading. None = no plan, said so
+- **Baseline:** the first "N passed / M skipped" in that section (bold marks ignored); none = no baseline
+- **Suite:** read from vitest's "Tests" summary line (passed, failed, skipped; colour codes ignored). No summary, any failure, or fewer passed than the baseline = fail; no baseline = info; else pass
+- **session:start** pulls the private notes and pulls `main` only when `main` is checked out (else fetches and says which branch), runs the suite, `check:daily`, `check:deploy` and `ledger:data`, prints the current plan, and ends with one line per step. A failing step doesn't stop the others; any fail exits 1
+- **Open work** (from `git status --porcelain=v1 --branch`): uncommitted files (up to 5 named), a branch with no upstream, commits ahead of the upstream: one line each, for the repo and for the private notes
+- **session:end** lists open work, open PRs, a ledger that doesn't parse, and when `check:daily` last ran (San Francisco time); anything open exits 1
+- The skills hold no client, pet, staff or business names; anything private is read from `notes/SESSION_RITUAL.md`
+
+**Tests:** `src/__tests__/sessionRitual.test.js`
+
 ---
 
 ## How to Add a New Requirement

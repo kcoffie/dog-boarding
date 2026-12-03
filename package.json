@@ -17,6 +17,8 @@
     "check:daily": "node --env-file-if-exists=.env.local scripts/check-daily.js",
     "ledger:review": "node scripts/record-review.js",
     "ledger:data": "node scripts/ledger-data.js",
+    "session:start": "node --env-file-if-exists=.env.local scripts/session-start.js",
+    "session:end": "node scripts/session-end.js",
     "seed": "node scripts/seed-test-data.js",
     "reset-db": "node scripts/reset-test-data.js",
     "seed:staging": "VITE_ENVIRONMENT=staging node scripts/seed-test-data.js",
