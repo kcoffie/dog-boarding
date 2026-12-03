@@ -35,4 +35,16 @@ Start with `git diff main...HEAD` and read the files it touches in full. Find th
 - No `Co-Authored-By` or other AI attribution lines in commits or the PR description.
 
 ## Output
-Findings ranked most severe first: file:line, the rule or risk, and a concrete failure scenario. Then "Tests to add": one line per missing test, named as the rule. Say plainly if there's nothing worth flagging. Don't pad.
+Findings ranked most severe first, each labelled **must** (a bug, a broken acceptance criterion, a rule with no test, a gate or publishing rule broken: blocks the merge), **should** (a real gap that doesn't block: a weak test, a missing doc, an edge case unlikely today) or **nit** (wording, naming, style): file:line, the rule or risk, and a concrete failure scenario. Then "Tests to add": one line per missing test, named as the rule. Say plainly if there's nothing worth flagging. Don't pad.
+
+End with this block exactly (it is recorded in the process ledger by `npm run ledger:review`, #407): `ref` is the PR number (`PR #123`) or the branch name; `verdict` is `changes-requested` when there is any must, else `approve`; `roster_pay` is `yes` when any finding could make a roster or pay wrong.
+
+```
+REVIEW-SUMMARY
+ref: PR #123
+verdict: changes-requested
+must: 1
+should: 2
+nit: 0
+roster_pay: yes
+```

@@ -10,6 +10,10 @@
 
 **One command (#403, REQ-662):** `npm run check:daily` (add `--all` to list info and pass lines). It reads production read-only and prints a `fail` / `warn` / `info` / `pass` line per check: rosters due so far today, nightly jobs, the schedule run's guards, the booking-site session, the queue, the latest Integration Check, sync-reconcile reports, alerts in the last 26 h, same-dog overlaps, missing rates, requests, status changes and live payments. A warning still open after 48 h becomes a `fail`. It exits 1 on any `fail`, and appends each run to `notes/checks/history.jsonl` (private notes) or `out/check-daily-history.jsonl`. Not yet scheduled. Production deploy: `npm run check:deploy`.
 
+**Mutation score (#407, REQ-663):** `check:daily` also reads the newest 10 finished `Mutation` runs on main through the GitHub CLI (`gh` must be signed in: job logs need auth even on a public repo). Each run's score is read from its log once and cached in `mutation-runs.json` next to the history (that file is the score over time). A drop of 1 point or more, no run in 8 days, or a newest run that didn't succeed = `warn`. If `gh` isn't available the line is a `warn` and every other check still runs.
+
+**Process ledger (#407, REQ-663):** the reviewer agent ends each review with a `REVIEW-SUMMARY` block (`.claude/agents/reviewer.md`). Save the review to a file and run `npm run ledger:review -- <file>` to add it to the ledger's Reviews table. `npm run ledger:data` checks every ledger table (a malformed row stops it, naming the line) and writes `ledger.json` with the totals. Both use `notes/LEDGER.md` (private notes) or `out/LEDGER.md`.
+
 By hand, run these SQL queries in the Supabase dashboard to get a full system status in 30 seconds:
 
 ```sql
