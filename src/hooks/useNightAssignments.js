@@ -2,6 +2,22 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { getEmployeeNameById, getEmployeeIdByName } from '../utils/employeeHelpers';
+import { NIGHT_GONE_CODE, NIGHT_GONE_MESSAGE } from '../utils/paidNights';
+
+/**
+ * A write by a night's id that changed no row means the night was cleared, re-set or removed
+ * since the page loaded (#396): Postgres reports that as success, so it is refused here instead of
+ * shown as saved. DataContext refreshes the nights and shows the message.
+ */
+function mustHaveChanged(data) {
+  if (!data?.length) throw Object.assign(new Error(NIGHT_GONE_MESSAGE), { code: NIGHT_GONE_CODE });
+}
+
+/** The columns a night write asks back: the screen shows the row as saved, both fields (#396). */
+const ROW = 'id, employee_id, worked_following_day';
+
+/** A night as the database returned it, in the app's shape. */
+const fromRow = (r) => ({ id: r.id, date: r.date, employeeId: r.employee_id, workedFollowingDay: r.worked_following_day ?? null });
 
 export function useNightAssignments(employees = []) {
   const { user } = useAuth();
@@ -66,26 +82,31 @@ export function useNightAssignments(employees = []) {
       if (existing) {
         if (employeeName) {
           // Update existing assignment using id
-          const { error } = await supabase
+          const { data, error } = await supabase
             .from('night_assignments')
             .update({
               employee_id: employeeId,
             })
-            .eq('id', existing.id);
+            .eq('id', existing.id)
+            .select(ROW);
 
           if (error) throw error;
+          mustHaveChanged(data);
 
+          // Both fields as saved: another tab may have ticked "worked following day" meanwhile
           setNightAssignments(prev => prev.map(a =>
-            a.id === existing.id ? { ...a, employeeId } : a
+            a.id === existing.id ? { ...fromRow(data[0]), date: a.date } : a
           ));
         } else {
           // Delete assignment (empty string means remove)
-          const { error } = await supabase
+          const { data, error } = await supabase
             .from('night_assignments')
             .delete()
-            .eq('id', existing.id);
+            .eq('id', existing.id)
+            .select('id');
 
           if (error) throw error;
+          mustHaveChanged(data);
 
           setNightAssignments(prev => prev.filter(a => a.id !== existing.id));
         }
@@ -133,15 +154,18 @@ export function useNightAssignments(employees = []) {
     const existing = nightAssignments.find(a => a.date === date);
     if (!existing) return;
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('night_assignments')
       .update({ worked_following_day: value })
-      .eq('id', existing.id);
+      .eq('id', existing.id)
+      .select(ROW);
 
     if (error) throw error;
+    mustHaveChanged(data);
 
+    // Both fields as saved: another tab may have reassigned the night meanwhile
     setNightAssignments(prev => prev.map(a =>
-      a.id === existing.id ? { ...a, workedFollowingDay: value } : a
+      a.id === existing.id ? { ...fromRow(data[0]), date: a.date } : a
     ));
   }, [user, nightAssignments]);
 

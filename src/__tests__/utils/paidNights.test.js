@@ -8,6 +8,8 @@ import {
   NIGHT_PAID_MESSAGE,
   NIGHT_TAKEN_MESSAGE,
   NIGHT_CHANGED_MESSAGE,
+  NIGHT_GONE_CODE,
+  NIGHT_GONE_MESSAGE,
   EMPLOYEE_HAS_PAYMENTS_MESSAGE,
   formatSfMoment,
   deletedLine,
@@ -85,6 +87,11 @@ describe('REQ-041, REQ-042, REQ-051: paid nights (#389)', () => {
     it('a paid night (QB001)', () => {
       expect(nightWriteMessage({ code: 'QB001', message: 'The night 2026-11-02 is paid.' })).toBe(NIGHT_PAID_MESSAGE);
       expect(NIGHT_PAID_MESSAGE).toBe('This night is paid. Delete the payment to change it.');
+    });
+
+    it('a night edit that matched no row (#396): the night changed in another tab', () => {
+      expect(nightWriteMessage({ code: NIGHT_GONE_CODE, message: 'x' })).toBe(NIGHT_GONE_MESSAGE);
+      expect(NIGHT_GONE_MESSAGE).toBe('This night changed in another tab. The page has been refreshed.');
     });
 
     it('a night someone else just set (23505 on the one-per-night rule)', () => {

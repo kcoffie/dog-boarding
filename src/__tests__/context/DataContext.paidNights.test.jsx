@@ -49,6 +49,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: {} }));
 import { DataProvider, useData } from '../../context/DataContext';
 import {
   NIGHT_PAID_MESSAGE, NIGHT_TAKEN_MESSAGE, NIGHT_CHANGED_MESSAGE, EMPLOYEE_HAS_PAYMENTS_MESSAGE,
+  NIGHT_GONE_CODE, NIGHT_GONE_MESSAGE,
 } from '../../utils/paidNights';
 
 const dbError = (code, message = 'refused') => Object.assign(new Error(message), { code });
@@ -121,6 +122,35 @@ describe('REQ-041, REQ-042, REQ-051: DataContext and paid nights (#389)', () => 
       await act(async () => { err = await caught(() => data.current.setNightAssignment('2026-11-03', 'Blake')); });
       expect(err?.message).toBe(NIGHT_TAKEN_MESSAGE);
       expect(h.refreshNights).toHaveBeenCalledTimes(1);
+    });
+
+    it('a night that changed in another tab (#396): named, nights and payments refreshed', async () => {
+      h.setNightAssignment.mockRejectedValue(dbError(NIGHT_GONE_CODE, NIGHT_GONE_MESSAGE));
+      const data = render();
+      let err;
+      await act(async () => { err = await caught(() => data.current.setNightAssignment('2026-11-03', 'Blake')); });
+      expect(err?.message).toBe('This night changed in another tab. The page has been refreshed.');
+      expect(err?.cause?.code).toBe(NIGHT_GONE_CODE);
+      expect(h.refreshNights).toHaveBeenCalledTimes(1);
+      expect(h.refreshPayments).toHaveBeenCalledTimes(1);
+    });
+
+    it('"worked following day" on a night that changed in another tab (#396): named, refreshed', async () => {
+      h.setWorkedFollowingDay.mockRejectedValue(dbError(NIGHT_GONE_CODE, NIGHT_GONE_MESSAGE));
+      const data = render();
+      let err;
+      await act(async () => { err = await caught(() => data.current.setWorkedFollowingDay('2026-11-03', true)); });
+      expect(err?.message).toBe(NIGHT_GONE_MESSAGE);
+      expect(h.refreshNights).toHaveBeenCalledTimes(1);
+    });
+
+    it('a network failure (empty code) keeps its own message, with no refresh', async () => {
+      h.setNightAssignment.mockRejectedValue(dbError('', 'TypeError: Failed to fetch'));
+      const data = render();
+      let err;
+      await act(async () => { err = await caught(() => data.current.setNightAssignment('2026-11-03', 'Blake')); });
+      expect(err?.message).toBe('TypeError: Failed to fetch');
+      expect(h.refreshNights).not.toHaveBeenCalled();
     });
 
     it('any other error is passed on as it is, with no refresh', async () => {
