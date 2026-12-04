@@ -70,6 +70,6 @@
     ]
   },
   "optionalDependencies": {
-    "@rollup/rollup-darwin-x64": "^4.69.1"
+    "@rollup/rollup-darwin-x64": "^4.69.2"
   }
 }
