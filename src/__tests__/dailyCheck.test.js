@@ -10,8 +10,10 @@ import { describe, it, expect } from 'vitest';
 import {
   rosterWindowsDue, checkRosters, checkNightly, checkScheduleRun, checkSiteAccess, checkQueue,
   checkIntegration, checkReconcile, checkAlerts, checkOverlaps, checkRates, checkRequests,
-  checkChanges, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday,
+  checkChanges, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday, payRate,
 } from '../lib/dailyCheck.js';
+import { nightRate as payNightRate } from '../utils/calculations.js';
+import { nightRate as sharedNightRate } from '../utils/nightRate.js';
 
 const at = (iso) => new Date(iso);
 const WED_NOON = at('2026-12-02T20:00:00Z'); // Wed 12:00 PT
@@ -178,6 +180,39 @@ describe('integration check', () => {
   });
   it('a failed check with no issue lines is one warn', () => {
     expect(checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '⚠️ broke')], now).map((x) => x.status)).toEqual(['warn']);
+  });
+});
+
+describe('rates: the check uses pay\'s rule (#312)', () => {
+  const upcoming = (extra) => boarding('A1', 'd1', '2026-12-10', '2026-12-12', extra);
+  it('a booking price of 0 fails even when the dog has a rate, because pay counts $0', () => {
+    expect(checkRates([upcoming({ night_rate: 0, dog_night_rate: 55 })], WED_NOON)).toEqual(
+      [{ id: 'rate', key: 'A1', status: 'fail', detail: "A1 has a night rate of 0 on the booking: pay counts $0 (the dog's rate is not used)" }]);
+  });
+  it('no booking price and a dog rate passes: pay uses the dog\'s rate', () => {
+    expect(checkRates([upcoming({ night_rate: null, dog_night_rate: 55 })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('a booking price of 0 and no dog rate is "no night rate"', () => {
+    expect(checkRates([upcoming({ night_rate: 0, dog_night_rate: 0 })], WED_NOON)[0].detail).toBe('A1 has no night rate');
+  });
+  it('no booking price and a dog rate of 0 is "no night rate"', () => {
+    expect(checkRates([upcoming({ night_rate: null, dog_night_rate: 0 })], WED_NOON)[0].detail).toBe('A1 has no night rate');
+  });
+  it('a booking price wins over a dog rate of 0', () => {
+    expect(checkRates([upcoming({ night_rate: 45, dog_night_rate: 0 })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('a numeric rate read back as text counts the same', () => {
+    expect(checkRates([upcoming({ night_rate: '0.00', dog_night_rate: '55.00' })], WED_NOON)[0].status).toBe('fail');
+    expect(checkRates([upcoming({ night_rate: '60.00', dog_night_rate: null })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('payRate: the booking price, else the dog rate, else 0', () => {
+    expect(payRate({ night_rate: 70, dog_night_rate: 55 })).toBe(70);
+    expect(payRate({ night_rate: 0, dog_night_rate: 55 })).toBe(0);
+    expect(payRate({ night_rate: null, dog_night_rate: 55 })).toBe(55);
+    expect(payRate({ night_rate: undefined, dog_night_rate: 55 })).toBe(55);
+  });
+  it('pay and the check share one nightRate function, so the rule can\'t drift', () => {
+    expect(payNightRate).toBe(sharedNightRate);
   });
 });
 

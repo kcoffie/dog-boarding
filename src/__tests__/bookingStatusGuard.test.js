@@ -64,9 +64,23 @@ describe('REQ-111: one pay filter', () => {
     expect(pricesWithoutFilter('countedBoardings(all).map((b) => nightRate(b, dog))')).toBe(false);
   });
 
+  // Call nightRate( without adding money (#312), each with its reason
+  const NOT_PRICING = {
+    // where nightRate is defined (the function itself)
+    'src/utils/nightRate.js': 'definition',
+    // check:daily's rate rule: checks that a boarding that may count (requests included, so a
+    // missing rate is heard before a request is confirmed) would not be priced at $0; adds no money
+    'src/lib/dailyCheck.js': 'rate check',
+  };
+
   it('every file that prices nights reads boardings through countedBoardings', () => {
-    const pricing = files.filter((f) => /\bnightRate\(/.test(code(f.text))).map((f) => f.rel).sort();
+    const pricing = files.filter((f) => /\bnightRate\(/.test(code(f.text)) && !(f.rel in NOT_PRICING)).map((f) => f.rel).sort();
     expect(pricing).toEqual(['src/components/BoardingMatrix.jsx', 'src/components/RevenueView.jsx', 'src/pages/DogsPage.jsx', 'src/utils/calculations.js']);
-    expect(files.filter((f) => pricesWithoutFilter(f.text)).map((f) => f.rel)).toEqual([]);
+    expect(files.filter((f) => !(f.rel in NOT_PRICING) && pricesWithoutFilter(f.text)).map((f) => f.rel)).toEqual([]);
+  });
+
+  it('the files exempt from the pay filter are exactly the two that call nightRate without pricing', () => {
+    const calling = files.filter((f) => /\bnightRate\(/.test(code(f.text)) && f.rel in NOT_PRICING).map((f) => f.rel).sort();
+    expect(calling).toEqual(Object.keys(NOT_PRICING).sort());
   });
 });

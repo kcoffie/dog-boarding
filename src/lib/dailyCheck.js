@@ -16,6 +16,7 @@
 import { pacificClock, isWeekday, CLAIM_ROWS } from './rosterTrigger.js';
 import { ALERT_JOBS as OPS_ALERT_JOBS } from './opsWatch.js';
 import { countsForPay } from '../utils/bookingStatus.js';
+import { nightRate } from '../utils/nightRate.js';
 
 export const STATUSES = ['pass', 'info', 'warn', 'fail'];
 export const HOUR_MS = 3600e3;
@@ -235,14 +236,29 @@ export function checkOverlaps(all) {
   return out.length ? out : [result('overlap', 'none', 'pass', `${boardings.length} live boardings, no same-dog overlap`)];
 }
 
-/** A live boarding that may count, not yet over, with no rate on the booking or the dog = fail. */
+/**
+ * The rate pay counts a snapshot row's nights at (#312): pay's own `nightRate`, on the row mapped
+ * the way the app maps it (useBoardings: a missing booking price stays null; useDogs: parseFloat).
+ * @param {{ night_rate: number|string|null, dog_night_rate: number|string|null }} b
+ */
+export function payRate(b) {
+  return nightRate({ nightRate: b.night_rate != null ? parseFloat(b.night_rate) : null }, { nightRate: parseFloat(b.dog_night_rate) });
+}
+
+/**
+ * A live boarding that may count, not yet over, whose nights pay would count at $0 or less = fail
+ * (#312). The rule is pay's (`payRate`), so the check can't pass a night pay counts at $0: a
+ * booking price of 0 is used even when the dog has a rate, and says so.
+ */
 export function checkRates(all, now) {
   const today = pacificClock(now).date;
   const boardings = all.filter(mayCount);
   // Stryker disable next-line MethodExpression: a full timestamp compares to the date the same way as its first 10 characters
-  const missing = boardings.filter((b) => String(b.departure_datetime).slice(0, 10) >= today && !(b.night_rate > 0) && !(b.dog_night_rate > 0));
+  const missing = boardings.filter((b) => String(b.departure_datetime).slice(0, 10) >= today && !(payRate(b) > 0));
   return missing.length
-    ? missing.map((b) => result('rate', b.external_id, 'fail', `${b.external_id} has no night rate`))
+    ? missing.map((b) => result('rate', b.external_id, 'fail', parseFloat(b.dog_night_rate) > 0
+      ? `${b.external_id} has a night rate of 0 on the booking: pay counts $0 (the dog's rate is not used)`
+      : `${b.external_id} has no night rate`))
     : [result('rate', 'all', 'pass', 'Every current and upcoming boarding has a rate')];
 }
 

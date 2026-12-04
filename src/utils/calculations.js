@@ -1,5 +1,8 @@
 import { isOvernight } from './dateUtils';
 import { countedBoardings } from './bookingStatus';
+import { nightRate } from './nightRate.js';
+
+export { nightRate };
 
 /**
  * A boarding that reconciliation marked as gone from the booking site
@@ -10,17 +13,6 @@ import { countedBoardings } from './bookingStatus';
  */
 export function activeBoardings(boardings) {
   return boardings.filter(b => !b.cancelledAt);
-}
-
-/**
- * The rate a boarding's nights count at: the booking's price (what the booking site charged),
- * else the dog's rate, else 0 (REQ-203).
- * @param {Object} boarding - Boarding with nightRate
- * @param {Object} [dog] - Dog with nightRate
- * @returns {number}
- */
-export function nightRate(boarding, dog) {
-  return boarding.nightRate ?? dog?.nightRate ?? 0;
 }
 
 // Earliest arrival first; the id breaks a tie so the pick never depends on load order.
