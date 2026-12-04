@@ -1325,8 +1325,10 @@ The `workers` table stores the known roster of workers with their external UIDs,
 - Green `+` for newly added dogs (series not in yesterday's set), red strikethrough for removed dogs
 - `getPictureOfDay()` in `src/lib/pictureOfDay.js` computes worker diffs from `daytime_appointments`
 - Boarding dogs shown in a separate section below worker rosters
+- `satori` pinned exactly to a patched release, 0.33.5–0.34.x: not below 0.33.5 (unescaped SVG, #416), not 0.35+ (crashes on Vercel, #246)
+- A name holding markup characters (`<`, `&`, `"`, `</svg>`) shows as written and adds no SVG markup (#416)
 
-**Tests:** Manual/visual; `src/__tests__/lib/pictureOfDay.test.js` covers diff logic
+**Tests:** `src/__tests__/imageRenderReal.test.js` renders the daily, weekend and intraday images through the real satori + resvg; `src/__tests__/lib/pictureOfDay.test.js` covers diff logic
 
 ---
 
