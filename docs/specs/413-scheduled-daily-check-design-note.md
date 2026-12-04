@@ -66,3 +66,41 @@ Adding secrets is Kate's to do (her rule). The service-role key in one more plac
 1. Mutation logs from the notes repo's job: add a read-only PAT, or skip the mutation check in scheduled runs (`--no-mutation`, sessions still run it)?
 2. Service-role key in the notes repo, or a read-only Postgres role (new migration)?
 3. 17:30 UTC daily incl. weekends, or weekdays only?
+
+## Architect review (2026-12-03): proceed with changes
+1. **The mutation check would raise a false fail by day 3.** Job-log downloads return 403 without a token, even on a public repo (confirmed live). The notes repo's `GITHUB_TOKEN` can't read this repo's logs. The warns `mutation:read` and `mutation:unread:<id>` would then age into fails, and Kate would get a false alert every day. → Scheduled runs use `--no-mutation` (Q1).
+2. **Aging reads only the last history line.**
+   - A union merge doesn't keep lines in time order.
+   - A skipped check leaves no results in the line, so its warns never age.
+   - → `lastRun()` picks the entry with the latest `at`. A skipped check carries its previous results and their `firstSeen` into the new entry. Tests cover both cases.
+3. **Two writers.**
+   - Only the scheduled run writes the heartbeat (`--heartbeat`), so a session run can't hide a dead schedule.
+   - `session:start` pulls the notes with `pull --rebase --autostash`, not `--ff-only`.
+   - The workflow gets a `concurrency:` group.
+   - The job doesn't write `mutation-runs.json` (with `--no-mutation` it doesn't need to).
+4. **Self-feeding alerts.** `check-daily` goes into `opsWatch.ALERT_JOBS` (a failed send becomes an ops-watch finding) **and** into `dailyCheck`'s `NOT_ALERTS`. Otherwise yesterday's alert becomes today's warn, ages into a fail and sends again.
+5. **Crash vs fail.**
+   - `check-daily.js` exits 2 on a crash and 1 on fails.
+   - The alert is built from the history line just written (matched by `at`), never from log text.
+   - `cron_health` is `success` when the check finished (its fails go in `result`) and `failure` on a crash or an undelivered alert.
+   - ops-watch flags `failure` as well as age.
+6. **Supply chain.** The job only checks out `checks/` from the notes (`persist-credentials: false`) and uses `permissions: contents: write` only. It runs `npm ci --ignore-scripts` on Node 22. Secrets are set only on the step that runs the check, and the push happens in a separate final step. The app is checked out at `app/` and the notes at `app/notes/`.
+7. **Corrections to the note above.**
+   - The Telegram secret is `TELEGRAM_ALERT_CHAT_ID`.
+   - The 60-day inactivity rule applies to public repos only.
+   - The Free plan allowance is about 2,000 minutes a month.
+   - Schedule at an odd minute: **17:37 UTC**.
+8. **Confirmed OK.**
+   - `writeCronHealth()` and `alertAndLog` work from a plain script in CI.
+   - Aging counts time, not runs.
+   - Weekend runs raise no false roster fails (`previousWorkday`).
+   - The 30 h rule catches a dead schedule at the next ops-watch run with no false findings.
+
+**Option noted, not chosen:** keep the history in a Supabase table. It would remove findings 2 and 3, but it costs a migration and makes the check write to the database. The git file is fine with 2 and 3 fixed.
+
+**Open questions, the architect's view:**
+- **Q1:** `--no-mutation` in scheduled runs; sessions still read the score, and a red Mutation run already emails Kate. The alternative is a public-read-only PAT.
+- **Q2:** the service-role key, contained by finding 6. A read-only role can't write `cron_health` or `message_log`, and a custom PostgREST role needs JWT minting.
+- **Q3:** daily, weekends included.
+
+**Decisions for Kate:** Q1–Q3; repeat alerts (every day while a fail is open, or only when a new fail appears); adding the secrets (hers).
