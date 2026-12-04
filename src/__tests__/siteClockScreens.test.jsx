@@ -53,10 +53,10 @@ const rowCells = (name) =>
     .find((r) => r.textContent.includes(name) && r.closest('table').querySelector('thead').textContent.includes('Arrival'))
     .querySelectorAll('td')].map((td) => td.textContent);
 
-
 // A bar's border-radius with every bare 0 written as 0px: jsdom 30 serializes '4px 0 0 4px',
 // jsdom 31 '4px 0px 0px 4px' (#417). Same corners either way.
 const barRadius = (bar) => bar.style.borderRadius.split(' ').map((v) => (v === '0' ? '0px' : v)).join(' ');
+
 describe('REQ-065: the Dogs page shows booking times as the site does', () => {
   // 9:30am Pacific on Thu 10-29 (PDT, UTC−7)
   const NOW = '2026-10-29T16:30:00Z';
