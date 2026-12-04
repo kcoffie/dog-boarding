@@ -16,6 +16,7 @@
     "check:deploy": "node --env-file-if-exists=.env.local scripts/check-deploy.js",
     "check:daily": "node --env-file-if-exists=.env.local scripts/check-daily.js",
     "ledger:review": "node scripts/record-review.js",
+    "handoff:archive": "node scripts/handoff-archive.js",
     "ledger:data": "node scripts/ledger-data.js",
     "session:start": "node --env-file-if-exists=.env.local scripts/session-start.js",
     "session:end": "node scripts/session-end.js",

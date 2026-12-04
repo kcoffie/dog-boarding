@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
-import { gitState, repoOpenWork, endOpen, ageText, sessionDays, handoffOpen, reviewOpen, startMarker } from '../src/lib/sessionRitual.js';
+import { gitState, repoOpenWork, endOpen, ageText, sessionDays, handoffOpen, reviewOpen, startMarker, archiveOpen } from '../src/lib/sessionRitual.js';
 import { parseLedger } from '../src/lib/processMetrics.js';
 
 const NOTES = join(ROOT, 'notes');
@@ -34,6 +34,7 @@ const marker = startMarker(read(MARKER));
 open.push(...marker.open);
 const days = sessionDays(marker.at, new Date());
 open.push(...handoffOpen(read(HANDOFF), days, marker.heading));
+open.push(...archiveOpen(read(HANDOFF)));
 const merged = run('gh', ['pr', 'list', '--state', 'merged', '--limit', '100', '--search', `merged:>=${days[0]}`, '--json', 'number,headRefName,mergedAt,author']);
 open.push(...reviewOpen(merged, read(privatePath('LEDGER.md', 'LEDGER.md')), days, parseLedger));
 

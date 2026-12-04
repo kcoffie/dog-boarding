@@ -1,0 +1,137 @@
+/**
+ * The plan check (#430). Expected values come from REQ-662's "Plan" criteria, worked by hand.
+ * The plan text is a synthetic excerpt in the real plan's shapes (status blockquotes, ranked list,
+ * inbox, `by <weekday> M-DD`, `Last re-plan:`). Today is Fri 2026-12-04 unless a test says otherwise.
+ * @requirements REQ-662
+ */
+import { describe, it, expect } from 'vitest';
+import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween } from '../lib/planCheck.js';
+
+const TODAY = '2026-12-04';
+const PLAN = [
+  '# Plan',
+  '> **Status 2026-12-04:** shipped #413; filed #427 and #499.',
+  '## Inbox',
+  '**Last re-plan: 2026-12-04 (session 69).**',
+  '- **#432**: each calculation in one place. Suggested: February.',
+  '## Sprint 4',
+  '1. ~~**#396**~~ (high, by Fri 12-11): shipped.',
+  '2. **#312** (high, by Fri 12-11): step 1.',
+  '3. **#314** (high, **by Fri 12-18**): pay picture.',
+  '5. **#392 + #393** (high): backup + drill. **By Wed 12-23.**',
+  '## Sprint 3',
+  '14. **#392** backup (high): fixed by Fri 11-20.',
+  '## January',
+  '- #326 (high, by Fri 1-08): flag past boardings (with #401).',
+].join('\n');
+const issue = (number) => ({ number, title: `Issue ${number}` });
+const replannedOn = (date) => PLAN.replace('Last re-plan: 2026-12-04', `Last re-plan: ${date}`);
+
+describe('plan: what the plan text says', () => {
+  it('status blockquotes are not plan lines', () => {
+    expect(planLines('> Status: #1\n- #2\n  > also status #3')).toEqual(['- #2']);
+  });
+  it('issue refs are read in order; #N followed by letters is not one', () => {
+    expect(issueRefs('**#392 + #393** (#12x, #7)')).toEqual([392, 393, 7]);
+  });
+  it('days between two dates, across a month and a DST change', () => {
+    expect(daysBetween('2026-10-30', '2026-11-03')).toBe(4);
+    expect(daysBetween('2026-12-04', '2026-12-01')).toBe(-3);
+  });
+  it('M-DD takes the year nearest today: January after December is next year', () => {
+    expect(nearestDate(1, 8, '2026-12-04')).toBe('2027-01-08');
+    expect(nearestDate(11, 20, '2026-12-04')).toBe('2026-11-20');
+    expect(nearestDate(12, 23, '2027-01-02')).toBe('2026-12-23');
+  });
+  it('the last re-plan date, or null', () => {
+    expect(lastReplan(PLAN)).toBe('2026-12-04');
+    expect(lastReplan('# no date')).toBe(null);
+  });
+  it('a due date applies to the issues named before it on its line', () => {
+    const due = dueDates(PLAN, TODAY);
+    expect(due.get(312)).toBe('2026-12-11');
+    expect(due.get(314)).toBe('2026-12-18');
+    expect(due.get(393)).toBe('2026-12-23');
+    expect(due.get(326)).toBe('2027-01-08');
+  });
+  it('an issue named after the date on its line gets no date from it', () => {
+    expect(dueDates(PLAN, TODAY).has(401)).toBe(false);
+  });
+  it('an issue dated on two lines is due on the latest (a re-dated item keeps its old line)', () => {
+    expect(dueDates(PLAN, TODAY).get(392)).toBe('2026-12-23');
+  });
+  it('the latest date wins when the older line comes first too', () => {
+    expect(dueDates('- #9 (by Fri 11-20)\n- #9 (by Wed 12-23)', TODAY).get(9)).toBe('2026-12-23');
+  });
+  it('extra spaces in "by Fri 12-11" still read', () => {
+    expect(dueDates('- #9 (by  Fri   12-11)', TODAY).get(9)).toBe('2026-12-11');
+  });
+  it('a ">" inside a plan line does not make it a status line', () => {
+    expect(planLines('- #7 (cost > benefit)')).toEqual(['- #7 (cost > benefit)']);
+  });
+  it('"Last re-plan:" with no space before the date still reads', () => {
+    expect(lastReplan('Last re-plan:2026-12-01')).toBe('2026-12-01');
+  });
+  it('a date in a status line dates nothing', () => {
+    expect(dueDates('> #5 (by Fri 12-04)\n- #5', TODAY).has(5)).toBe(false);
+  });
+});
+
+describe('plan: the check', () => {
+  it('a placed, undated or far-off plan passes', () => {
+    expect(checkPlan(PLAN, [issue(312), issue(314), issue(432)], TODAY)).toEqual([
+      { id: 'plan', key: 'plan', status: 'pass', detail: 'Every open issue is in the plan; nothing due within 2 days; re-planned 2026-12-04' },
+    ]);
+  });
+  it('an open issue named only in a status line is not placed', () => {
+    expect(checkPlan(PLAN, [issue(499)], TODAY)).toEqual([
+      { id: 'plan', key: 'unplaced:499', status: 'warn', detail: '#499 is not in the plan or its inbox: Issue 499' },
+    ]);
+  });
+  it('an inbox line places an issue', () => {
+    expect(checkPlan(PLAN, [issue(432)], TODAY)[0].status).toBe('pass');
+  });
+  it('an open issue past its date is a warn naming the date and the days', () => {
+    expect(checkPlan(PLAN, [issue(312)], '2026-12-14')).toContainEqual(
+      { id: 'plan', key: 'due:312', status: 'warn', detail: '#312 was due 2026-12-11 (3 days ago) and is still open' });
+  });
+  it('due in 2 days is a warn; in 3 days is not', () => {
+    expect(checkPlan(replannedOn('2026-12-08'), [issue(312)], '2026-12-09')).toEqual([
+      { id: 'plan', key: 'due:312', status: 'warn', detail: '#312 is due 2026-12-11 (in 2 days)' },
+    ]);
+    expect(checkPlan(replannedOn('2026-12-08'), [issue(312)], '2026-12-08')[0].status).toBe('pass');
+  });
+  it('due tomorrow and due today say so', () => {
+    expect(checkPlan(PLAN, [issue(312)], '2026-12-10').find((r) => r.key === 'due:312').detail).toBe('#312 is due 2026-12-11 (in 1 day)');
+    expect(checkPlan(PLAN, [issue(312)], '2026-12-11').find((r) => r.key === 'due:312').detail).toBe('#312 is due 2026-12-11 (today)');
+  });
+  it('a closed issue with a past date is not checked (only open issues are)', () => {
+    expect(checkPlan(PLAN, [], '2026-12-30').some((r) => r.key.startsWith('due:'))).toBe(false);
+  });
+  it('a re-plan 3 days old is fine; 4 days old is a warn', () => {
+    expect(checkPlan(PLAN, [], '2026-12-07')[0].status).toBe('pass');
+    expect(checkPlan(PLAN, [], '2026-12-08')).toEqual([
+      { id: 'plan', key: 'replan', status: 'warn', detail: 'Last re-plan 2026-12-04, 4 days ago (re-plan at least every 3 days)' },
+    ]);
+  });
+  it('no re-plan date is a warn', () => {
+    expect(checkPlan('- #1', [issue(1)], TODAY)).toEqual([
+      { id: 'plan', key: 'replan', status: 'warn', detail: 'The plan records no "Last re-plan" date' },
+    ]);
+  });
+  it('open issues that could not be read are a warn, and the re-plan is still checked', () => {
+    expect(checkPlan('# no date', null, TODAY, 'gh: not logged in')).toEqual([
+      { id: 'plan', key: 'replan', status: 'warn', detail: 'The plan records no "Last re-plan" date' },
+      { id: 'plan', key: 'issues', status: 'warn', detail: 'Open issues not read: gh: not logged in' },
+    ]);
+  });
+  it('no plan here (the scheduled run without it) is one info line, nothing checked', () => {
+    expect(checkPlan(null, null, TODAY)).toEqual([
+      { id: 'plan', key: 'plan', status: 'info', detail: 'The sprint plan is not here: plan not checked' },
+    ]);
+  });
+  it('issues are reported in number order, each keyed by number so it ages on its own', () => {
+    expect(checkPlan(PLAN, [issue(600), issue(312), issue(599)], '2026-12-11').map((r) => r.key)).toEqual(
+      ['replan', 'due:312', 'unplaced:599', 'unplaced:600']);
+  });
+});

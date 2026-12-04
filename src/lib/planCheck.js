@@ -1,0 +1,108 @@
+/**
+ * The plan check (#430, REQ-662): the private sprint plan is the only ranked order, so work outside
+ * it, dates about to pass and a stale re-plan are each a `check:daily` warning (warnings age to
+ * fail after 48 h, like every other check).
+ *
+ * The plan is markdown. What counts:
+ * - Status lines (blockquotes, `>`) are history: they place nothing and date nothing.
+ * - An open issue is placed when any other line names it (`#N`).
+ * - A due date is `by <weekday> M-DD` on a line, for the issues named before it on that line. An
+ *   issue dated on several lines is due on the latest of them (a re-dated item keeps its old line).
+ * - `Last re-plan: YYYY-MM-DD` records the last re-plan.
+ * Every date is San Francisco's; the year is the one that puts M-DD nearest today.
+ */
+
+export const REPLAN_MAX_DAYS = 3;
+export const DUE_SOON_DAYS = 2;
+const DAY_MS = 24 * 3600e3;
+
+function result(key, status, detail) {
+  return { id: 'plan', key, status, detail };
+}
+
+/** The plan's lines that can place or date work: every line except status blockquotes. */
+export function planLines(md) {
+  return String(md).split(/\r?\n/).filter((line) => !/^\s*>/.test(line));
+}
+
+/** Issue numbers named on a line (`#N`), in order. */
+export function issueRefs(text) {
+  return [...String(text).matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
+}
+
+/** Days from `a` to `b`, both 'YYYY-MM-DD' (b − a). */
+export function daysBetween(a, b) {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+}
+
+/** 'YYYY-MM-DD' for M-DD in the year (today's, the one before or after) nearest `today`. */
+export function nearestDate(month, day, today) {
+  const year = Number(today.slice(0, 4));
+  const pad = (n) => String(n).padStart(2, '0');
+  const candidates = [year - 1, year, year + 1].map((y) => `${y}-${pad(month)}-${pad(day)}`);
+  // Stryker disable next-line EqualityOperator: two candidate years are never the same distance from today (a year apart, 365/366 days)
+  return candidates.reduce((best, c) => (Math.abs(daysBetween(today, c)) < Math.abs(daysBetween(today, best)) ? c : best));
+}
+
+/**
+ * Each issue's due date: `by <weekday> M-DD` applies to the issues named before it on its line;
+ * the latest date wins.
+ * @returns {Map<number, string>}
+ */
+export function dueDates(md, today) {
+  const due = new Map();
+  for (const line of planLines(md)) {
+    for (const m of line.matchAll(/\bby\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(\d{1,2})-(\d{1,2})\b/gi)) {
+      const date = nearestDate(Number(m[1]), Number(m[2]), today);
+      for (const n of issueRefs(line.slice(0, m.index))) {
+        // Stryker disable next-line EqualityOperator: replacing a date with the same date changes nothing
+        if (!due.has(n) || due.get(n) < date) due.set(n, date);
+      }
+    }
+  }
+  return due;
+}
+
+/** The plan's `Last re-plan: YYYY-MM-DD`, or null. */
+export function lastReplan(md) {
+  const m = String(md).match(/Last re-plan:\s*(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+/**
+ * The plan check's results.
+ * @param {string | null} md  the plan; null = not readable here (nothing checked, one info line)
+ * @param {Array<{ number: number, title: string }> | null} openIssues  null with `issuesError`
+ * @param {string} today  San Francisco date, 'YYYY-MM-DD'
+ * @param {string | null} [issuesError]  why the open issues couldn't be read
+ */
+export function checkPlan(md, openIssues, today, issuesError = null) {
+  if (md == null) return [result('plan', 'info', 'The sprint plan is not here: plan not checked')];
+  const out = [];
+
+  const replan = lastReplan(md);
+  if (!replan) out.push(result('replan', 'warn', 'The plan records no "Last re-plan" date'));
+  else if (daysBetween(replan, today) > REPLAN_MAX_DAYS) {
+    out.push(result('replan', 'warn', `Last re-plan ${replan}, ${daysBetween(replan, today)} days ago (re-plan at least every ${REPLAN_MAX_DAYS} days)`));
+  }
+
+  if (issuesError) {
+    out.push(result('issues', 'warn', `Open issues not read: ${issuesError}`));
+  } else {
+    const placed = new Set(planLines(md).flatMap(issueRefs));
+    const due = dueDates(md, today);
+    for (const issue of [...openIssues].sort((a, b) => a.number - b.number)) {
+      if (!placed.has(issue.number)) {
+        out.push(result(`unplaced:${issue.number}`, 'warn', `#${issue.number} is not in the plan or its inbox: ${issue.title}`));
+        continue;
+      }
+      const date = due.get(issue.number);
+      // Stryker disable next-line ConditionalExpression: without it an undated issue reaches daysBetween(today, undefined) = NaN, which no branch below matches
+      if (!date) continue;
+      const left = daysBetween(today, date);
+      if (left < 0) out.push(result(`due:${issue.number}`, 'warn', `#${issue.number} was due ${date} (${-left} days ago) and is still open`));
+      else if (left <= DUE_SOON_DAYS) out.push(result(`due:${issue.number}`, 'warn', `#${issue.number} is due ${date} (${left === 0 ? 'today' : `in ${left} day${left === 1 ? '' : 's'}`})`));
+    }
+  }
+  return out.length ? out : [result('plan', 'pass', `Every open issue is in the plan; nothing due within ${DUE_SOON_DAYS} days; re-planned ${replan}`)];
+}

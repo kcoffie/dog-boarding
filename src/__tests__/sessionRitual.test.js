@@ -5,7 +5,8 @@
  * Boundaries faked: the handoff's markdown, vitest's output, and `git status --porcelain=v1 --branch`.
  */
 import { describe, it, expect } from 'vitest';
-import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState, openWork, pullPlan, startExit, repoOpenWork, endOpen, ageText, sfDate, sessionDays, handoffOpen, unreviewedMerges, reviewOpen, startMarker } from '../lib/sessionRitual.js';
+import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState, openWork, pullPlan, startExit, repoOpenWork, endOpen, ageText, sfDate, sessionDays, handoffOpen, unreviewedMerges, reviewOpen, startMarker,
+  handoffSections, sessionNumber, archiveFile, splitHandoff, addToArchive, archiveOpen, KEEP_SESSIONS } from '../lib/sessionRitual.js';
 import { parseLedger } from '../lib/processMetrics.js';
 
 const HANDOFF = [
@@ -377,5 +378,125 @@ describe('session end: every PR merged this session has a recorded review (#414)
   });
   it('nothing merged = nothing open', () => {
     expect(reviewOpen(ok([]), LEDGER, TODAY, parseLedger)).toEqual([]);
+  });
+});
+
+describe('handoff archive (#429)', () => {
+  // A handoff in the real file's shapes, newest first
+  const HANDOFF = [
+    '# Handoff',
+    '**Last updated:** 2026-12-04.',
+    '',
+    '## ▶ START HERE (every session)',
+    'rules',
+    '',
+    '## ▶ Next session (written end of session 68, 2026-12-04 ~11:25am PT)',
+    'step 1',
+    '',
+    '## Session 68 (2026-12-04, ~10:25am PT)',
+    's68',
+    '',
+    '## (superseded) ▶ Next session (written end of session 67, 2026-12-04 ~10:30am PT)',
+    'old plan 67',
+    '',
+    '## Session 67 (2026-12-04, ~6:30am PT)',
+    's67',
+    '',
+    '## Session 66 (2026-12-03)',
+    's66',
+    '',
+    '## Session 65 (2026-12-03)',
+    's65',
+    '',
+    '## Previous session (58)',
+    'state at 2026-11-05',
+    '',
+    '## Earlier sessions (reference)',
+    '### Session 48',
+    'no date here',
+    '',
+    '## Key Facts',
+    'facts',
+    '',
+  ].join('\n');
+  const heads = (md) => handoffSections(md).sections.map((s) => s.split('\n')[0]);
+
+  it('keeps 3 session records', () => { expect(KEEP_SESSIONS).toBe(3); });
+  it('cuts the handoff at ## headings; ### stays inside its section', () => {
+    const { preamble, sections } = handoffSections(HANDOFF);
+    expect(preamble).toBe('# Handoff\n**Last updated:** 2026-12-04.\n');
+    expect(sections).toHaveLength(10);
+    expect(sections[8]).toBe('## Earlier sessions (reference)\n### Session 48\nno date here\n');
+  });
+  it('a handoff with no ## heading is all preamble', () => {
+    expect(handoffSections('# only\ntext')).toEqual({ preamble: '# only\ntext', sections: [] });
+  });
+  it('session numbers from each heading shape; none = -1', () => {
+    expect(sessionNumber('## Session 68 (2026-12-04)')).toBe(68);
+    expect(sessionNumber('## Previous session (58)')).toBe(58);
+    expect(sessionNumber('## Earlier session (49)')).toBe(49);
+    expect(sessionNumber('## Earlier sessions (reference)')).toBe(-1);
+  });
+  it('a section goes to the quarter of the first date in its heading', () => {
+    expect(archiveFile('## Session 61 (2026-12-01)\nsee 2026-07-01', '2027-02-01')).toBe('archive/handoff-2026-Q4.md');
+  });
+  it('no date in the heading: the first date in its body', () => {
+    expect(archiveFile('## Previous session (58)\nstate at 2026-11-05, then 2026-01-02', '2027-02-01')).toBe('archive/handoff-2026-Q4.md');
+    expect(archiveFile('## Previous session (30)\nat 2026-03-31', '2027-02-01')).toBe('archive/handoff-2026-Q1.md');
+    expect(archiveFile('## Previous session (31)\nat 2026-04-01', '2027-02-01')).toBe('archive/handoff-2026-Q2.md');
+  });
+  it('no date at all: the quarter of today', () => {
+    expect(archiveFile('## Earlier sessions (reference)\ntext', '2027-02-01')).toBe('archive/handoff-2027-Q1.md');
+  });
+  it('keeps the preamble, START HERE, the current Next session, the 3 newest Session records and reference sections', () => {
+    const { kept } = splitHandoff(HANDOFF, '2026-12-04');
+    expect(kept.startsWith('# Handoff\n**Last updated:** 2026-12-04.\n')).toBe(true);
+    expect(heads(kept)).toEqual([
+      '## ▶ START HERE (every session)',
+      '## ▶ Next session (written end of session 68, 2026-12-04 ~11:25am PT)',
+      '## Session 68 (2026-12-04, ~10:25am PT)',
+      '## Session 67 (2026-12-04, ~6:30am PT)',
+      '## Session 66 (2026-12-03)',
+      '## Key Facts',
+    ]);
+  });
+  it('moves superseded plans, older Session records and Previous/Earlier records, in file order, by quarter', () => {
+    const { moved } = splitHandoff(HANDOFF, '2027-02-01');
+    expect(Object.fromEntries(Object.entries(moved).map(([f, s]) => [f, s.map((x) => x.split('\n')[0])]))).toEqual({
+      'archive/handoff-2026-Q4.md': [
+        '## (superseded) ▶ Next session (written end of session 67, 2026-12-04 ~10:30am PT)',
+        '## Session 65 (2026-12-03)',
+        '## Previous session (58)',
+      ],
+      'archive/handoff-2027-Q1.md': ['## Earlier sessions (reference)'],
+    });
+  });
+  it('the newest 3 are kept by number, not by position', () => {
+    const md = '## Session 9 (2026-12-01)\na\n## Session 12 (2026-12-04)\nb\n## Session 10 (2026-12-02)\nc\n## Session 11 (2026-12-03)\nd\n';
+    expect(heads(splitHandoff(md, '2026-12-04').kept)).toEqual(['## Session 12 (2026-12-04)', '## Session 10 (2026-12-02)', '## Session 11 (2026-12-03)']);
+  });
+  it('nothing moves from a handoff already archived, and the text is unchanged', () => {
+    const { kept } = splitHandoff(HANDOFF, '2026-12-04');
+    expect(splitHandoff(kept, '2026-12-04')).toEqual({ kept, moved: {} });
+  });
+  it('a new archive file gets a title for its quarter, then the sections', () => {
+    expect(addToArchive(null, 'archive/handoff-2026-Q4.md', ['## Session 65 (2026-12-03)\ns65\n', '## Previous session (58)\nx\n'])).toBe(
+      '# Session handoff archive, 2026-Q4\n\nOlder sections of `SESSION_HANDOFF.md`, moved by `npm run handoff:archive` (#429). Newest first.\n\n'
+      + '## Session 65 (2026-12-03)\ns65\n\n## Previous session (58)\nx\n');
+  });
+  it('an existing archive gets the new sections above the older ones (newest first)', () => {
+    const existing = '# Session handoff archive, 2026-Q4\n\nintro\n\n## Session 64 (2026-12-02)\ns64\n';
+    expect(addToArchive(existing, 'archive/handoff-2026-Q4.md', ['## Session 65 (2026-12-03)\ns65\n'])).toBe(
+      '# Session handoff archive, 2026-Q4\n\nintro\n\n## Session 65 (2026-12-03)\ns65\n\n## Session 64 (2026-12-02)\ns64\n');
+  });
+  it('an existing archive with no sections yet gets the new ones after its title', () => {
+    expect(addToArchive('# Title\n\nintro\n', 'archive/handoff-2026-Q4.md', ['## Session 65\ns65'])).toBe('# Title\n\nintro\n\n## Session 65\ns65\n');
+  });
+  it('session:end lists a handoff with old sections, and how to fix it', () => {
+    expect(archiveOpen(HANDOFF)).toEqual(['handoff: 4 old section(s) to archive: run `npm run handoff:archive`, then commit the notes']);
+  });
+  it('session:end: an archived handoff, or none, has nothing open here', () => {
+    expect(archiveOpen(splitHandoff(HANDOFF, '2026-12-04').kept)).toEqual([]);
+    expect(archiveOpen(null)).toEqual([]);
   });
 });

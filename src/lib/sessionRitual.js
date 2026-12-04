@@ -247,3 +247,89 @@ export function startMarker(text) {
     return typeof h === 'string' && h ? { heading: h, at: when, open: [] } : { heading: null, at: when, open: ['handoff: out/session-start.json has no heading'] };
   } catch { return { heading: null, at: null, open: ['handoff: out/session-start.json is unreadable'] }; }
 }
+
+/** How many `## Session N` records the handoff keeps (#429); older ones move to the archive. */
+export const KEEP_SESSIONS = 3;
+
+const SESSION_RECORD = /^##\s+(?:Session\s+\d+|Previous session|Earlier sessions?)\b/i;
+const SUPERSEDED = /^##\s+\(superseded\)/i;
+
+/**
+ * The handoff cut at its `## ` headings: the preamble (before the first one), then each section
+ * with its heading line and body, in file order.
+ * @param {string} md
+ * @returns {{ preamble: string, sections: string[] }}
+ */
+export function handoffSections(md) {
+  const lines = md.replace(/\r/g, '').split('\n');
+  const starts = lines.flatMap((l, i) => (/^##\s/.test(l) ? [i] : []));
+  if (starts.length === 0) return { preamble: lines.join('\n'), sections: [] };
+  const sections = starts.map((s, k) => lines.slice(s, starts[k + 1] ?? lines.length).join('\n'));
+  return { preamble: lines.slice(0, starts[0]).join('\n'), sections };
+}
+
+/** A session record's number: `Session 68`, `Previous session (58)`, `Earlier session (49)`; none = -1. */
+export function sessionNumber(heading) {
+  const m = heading.match(/^##\s+Session\s+(\d+)/i) ?? heading.match(/^##\s+(?:Previous|Earlier) sessions?\s*\((\d+)\)/i);
+  return m ? Number(m[1]) : -1;
+}
+
+/** The archive file (under notes/) a section goes to: the quarter of its first date, else of `today`. */
+export function archiveFile(section, today) {
+  const heading = section.split('\n')[0];
+  const date = (heading.match(/\d{4}-\d{2}-\d{2}/) ?? section.match(/\d{4}-\d{2}-\d{2}/) ?? [today])[0];
+  return `archive/handoff-${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}.md`;
+}
+
+/**
+ * What `handoff:archive` moves (#429): every superseded "Next session" block and every session
+ * record except the KEEP_SESSIONS highest-numbered `## Session N`. Everything else stays: the
+ * preamble, START HERE, the current Next session, reference sections.
+ * @param {string} md
+ * @param {string} today  'YYYY-MM-DD' (SF), the quarter for a section with no date
+ * @returns {{ kept: string, moved: Record<string, string[]> }}  moved: archive file → sections, file order
+ */
+export function splitHandoff(md, today) {
+  const { preamble, sections } = handoffSections(md);
+  const keepNumbers = new Set(sections
+    .filter((s) => /^##\s+Session\s+\d+/i.test(s)).map((s) => sessionNumber(s.split('\n')[0]))
+    .sort((a, b) => b - a).slice(0, KEEP_SESSIONS));
+  const kept = [];
+  const moved = {};
+  for (const s of sections) {
+    const heading = s.split('\n')[0];
+    const archive = SUPERSEDED.test(heading) || (SESSION_RECORD.test(heading) && !(/^##\s+Session\s+\d+/i.test(heading) && keepNumbers.has(sessionNumber(heading))));
+    if (!archive) { kept.push(s); continue; }
+    const file = archiveFile(s, today);
+    (moved[file] ??= []).push(s);
+  }
+  return { kept: [preamble, ...kept].join('\n'), moved };
+}
+
+/**
+ * An archive file with newly moved sections on top (newest first, as in the handoff). A new file
+ * gets a title for its quarter.
+ * @param {string | null} existing
+ * @param {string} file  e.g. 'archive/handoff-2026-Q4.md'
+ * @param {string[]} sections
+ */
+export function addToArchive(existing, file, sections) {
+  const quarter = file.match(/handoff-(\d{4}-Q\d)/)[1];
+  const added = sections.map((s) => s.replace(/\n+$/, '')).join('\n\n');
+  if (existing == null) {
+    return `# Session handoff archive, ${quarter}\n\nOlder sections of \`SESSION_HANDOFF.md\`, moved by \`npm run handoff:archive\` (#429). Newest first.\n\n${added}\n`;
+  }
+  const { preamble, sections: old } = handoffSections(existing);
+  return [preamble.replace(/\n+$/, ''), '', added, ...(old.length ? ['', old.join('\n').replace(/\n+$/, '')] : [])].join('\n') + '\n';
+}
+
+/**
+ * session:end's archive check (#429): sections the handoff should no longer hold.
+ * @param {string | null} md
+ * @returns {string[]}  open items
+ */
+export function archiveOpen(md) {
+  if (md == null) return [];
+  const count = Object.values(splitHandoff(md, '2000-01-01').moved).flat().length;
+  return count ? [`handoff: ${count} old section(s) to archive: run \`npm run handoff:archive\`, then commit the notes`] : [];
+}

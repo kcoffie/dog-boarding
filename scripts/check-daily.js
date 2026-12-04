@@ -36,6 +36,8 @@ import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carry
 import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
+import { checkPlan } from '../src/lib/planCheck.js';
+import { pacificClock } from '../src/lib/rosterTrigger.js';
 
 const url = process.env.VITE_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -48,6 +50,9 @@ const showAll = process.argv.includes('--all');
 const scheduled = process.argv.includes('--scheduled');
 const HISTORY = privatePath('checks/history.jsonl', 'check-daily-history.jsonl');
 const MUTATION_CACHE = join(dirname(HISTORY), 'mutation-runs.json');
+// The private sprint plan (#430). The scheduled run checks out only the notes it needs: when the
+// plan isn't there, the plan check is skipped (one info line)
+const PLAN = join(ROOT, 'notes', 'SPRINT_PLAN.md');
 const PAGE = 1000; // Supabase's most rows per answer
 /** Finished Mutation runs looked at (each new one costs one log download, ~3 MB). */
 const MUTATION_RUNS = 10;
@@ -131,13 +136,26 @@ function readMutation(now) {
   }
 }
 
+/** The plan check (#430): rules in planCheck.js; this reads the plan and the open issues. */
+function readPlan(now) {
+  const today = pacificClock(now).date;
+  if (!existsSync(PLAN)) return checkPlan(null, null, today);
+  const md = readFileSync(PLAN, 'utf8');
+  try {
+    const issues = JSON.parse(gh(['issue', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,title']));
+    return checkPlan(md, issues, today);
+  } catch (err) {
+    return checkPlan(md, null, today, String(err.stderr || err.message).trim().split('\n')[0]);
+  }
+}
+
 const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
 
 (async () => {
   const now = new Date();
   const previous = lastRun();
   const mutation = scheduled ? { results: [], metric: previous?.metrics?.mutation ?? null } : readMutation(now);
-  const fresh = [...evaluate(await snapshot(now, previous), now), ...mutation.results];
+  const fresh = [...evaluate(await snapshot(now, previous), now), ...mutation.results, ...readPlan(now)];
   const results = ageResults(scheduled ? carryForward(fresh, previous, ['mutation']) : fresh, previous, now);
   const { counts, exitCode } = summarize(results);
 
