@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  latestEntry, carryForward, newFails, scheduledAlert, heartbeat, ageResults, checkAlerts, EXIT, ALERT_LINES, ALERT_LINE_CHARS,
+  latestEntry, carryForward, newFails, scheduledAlert, heartbeat, finishRun, ageResults, checkAlerts, EXIT, ALERT_LINES, ALERT_LINE_CHARS,
 } from '../lib/dailyCheck.js';
 
 const r = (id, key, status, detail = `${id} ${key}`, extra = {}) => ({ id, key, status, detail, ...extra });
@@ -71,6 +71,13 @@ describe('alert only when a new fail appears (Kate, 2026-12-03)', () => {
     const now = [r('roster', '4am', 'fail'), r('queue', 'depth', 'fail'), r('nightly', 'auth', 'fail'), r('rates', 'x', 'warn')];
     expect(newFails(now, previous).map((x) => `${x.id}:${x.key}`)).toEqual(['queue:depth', 'nightly:auth']);
   });
+  it('a previous run whose alert was not delivered told no one: its fails are new again (the alert is retried)', () => {
+    const undelivered = { ...previous, alerted: false };
+    expect(newFails([r('roster', '4am', 'fail')], undelivered)).toEqual([r('roster', '4am', 'fail')]);
+  });
+  it('a previous run whose alert was delivered, or that needed none, or a session run: its fails are not new', () => {
+    for (const alerted of [true, null, undefined]) expect(newFails([r('roster', '4am', 'fail')], { ...previous, alerted })).toEqual([]);
+  });
   it('no previous run: every fail is new', () => {
     expect(newFails([r('roster', '4am', 'fail')], null)).toEqual([r('roster', '4am', 'fail')]);
   });
@@ -114,6 +121,35 @@ describe('the heartbeat row ops-watch reads', () => {
   });
   it('nothing given = success with empty counts', () => {
     expect(heartbeat({})).toEqual({ status: 'success', result: { counts: null, alerted: null }, error: null });
+  });
+});
+
+describe('how a run ends (exit code, heartbeat)', () => {
+  const counts = { pass: 9, info: 0, warn: 0, fail: 1 };
+  it('a session run never writes the heartbeat and exits as the check decided (1 on any fail)', () => {
+    expect(finishRun({ scheduled: false, exitCode: 1, counts, alerted: null })).toEqual({ exit: 1, writeHeartbeat: false, beat: null });
+    expect(finishRun({ scheduled: false, exitCode: 0, counts })).toEqual({ exit: 0, writeHeartbeat: false, beat: null });
+  });
+  it('a scheduled run that finished with fails and no new alert exits 0 and writes a success heartbeat', () => {
+    expect(finishRun({ scheduled: true, exitCode: 1, counts, alerted: null })).toEqual(
+      { exit: 0, writeHeartbeat: true, beat: { status: 'success', result: { counts, alerted: null }, error: null } });
+  });
+  it('a scheduled run whose alert was delivered exits 0', () => {
+    expect(finishRun({ scheduled: true, exitCode: 1, counts, alerted: true }).exit).toBe(0);
+  });
+  it('a scheduled run whose alert was not delivered exits 1 and writes a failure heartbeat', () => {
+    expect(finishRun({ scheduled: true, exitCode: 1, counts, alerted: false })).toEqual(
+      { exit: 1, writeHeartbeat: true, beat: { status: 'failure', result: { counts, alerted: false }, error: 'check:daily alert not delivered' } });
+  });
+  it('a scheduled crash exits 2 and writes a failure heartbeat naming the error', () => {
+    expect(finishRun({ scheduled: true, crashed: 'boom' })).toEqual(
+      { exit: 2, writeHeartbeat: true, beat: { status: 'failure', result: null, error: 'check:daily crashed: boom' } });
+  });
+  it('a session crash exits 2 and writes no heartbeat', () => {
+    expect(finishRun({ scheduled: false, crashed: 'boom' })).toEqual({ exit: 2, writeHeartbeat: false, beat: null });
+  });
+  it('a session run given no exit code exits 0', () => {
+    expect(finishRun({ scheduled: false })).toEqual({ exit: 0, writeHeartbeat: false, beat: null });
   });
 });
 

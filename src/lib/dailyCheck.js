@@ -372,13 +372,16 @@ export function carryForward(results, previous, skippedIds) {
 /**
  * The fails that weren't fails in the previous run: new problems, and warnings that just aged.
  * Kate's rule (2026-12-03): while a fail stays open, alert only when a new one appears.
+ * A previous scheduled run whose alert wasn't delivered (`alerted: false`) told no one, so its
+ * fails count as new again: the alert is retried until it gets through.
  * @param {object[]} results  aged results
  * @param {object | null} previous
  * @returns {object[]}
  */
 export function newFails(results, previous) {
   // Stryker disable next-line ArrayDeclaration: any stand-in element has no status, so it's never a previous fail
-  const before = new Set((previous?.results ?? []).filter((r) => r.status === 'fail').map(identity));
+  const told = previous?.alerted === false ? [] : (previous?.results ?? []);
+  const before = new Set(told.filter((r) => r.status === 'fail').map(identity));
   return results.filter((r) => r.status === 'fail' && !before.has(identity(r)));
 }
 
@@ -412,4 +415,18 @@ export function heartbeat({ crashed = null, counts = null, alerted = null }) {
   const result = { counts, alerted };
   if (alerted === false) return { status: 'failure', result, error: 'check:daily alert not delivered' };
   return { status: 'success', result, error: null };
+}
+
+/**
+ * How a run ends (#413): its exit code, and whether it writes the heartbeat. Only scheduled runs
+ * write it, so a session run can't hide a dead schedule. A crash exits 2. A scheduled run that
+ * finished exits 0, or 1 when its alert wasn't delivered: an open fail alerted once, and a red run
+ * (GitHub's email) every day would repeat it (Kate, 2026-12-03). A session run exits 1 on any fail.
+ * @param {{ scheduled: boolean, exitCode?: number, counts?: object | null, alerted?: boolean | null, crashed?: string | null }} run
+ * @returns {{ exit: number, writeHeartbeat: boolean, beat: ReturnType<typeof heartbeat> | null }}
+ */
+export function finishRun({ scheduled, exitCode = EXIT.ok, counts = null, alerted = null, crashed = null }) {
+  if (crashed) return { exit: EXIT.crash, writeHeartbeat: scheduled, beat: scheduled ? heartbeat({ crashed }) : null };
+  if (!scheduled) return { exit: exitCode, writeHeartbeat: false, beat: null };
+  return { exit: alerted === false ? EXIT.fail : EXIT.ok, writeHeartbeat: true, beat: heartbeat({ counts, alerted }) };
 }

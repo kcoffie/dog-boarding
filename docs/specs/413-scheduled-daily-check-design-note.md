@@ -16,6 +16,8 @@
 **Choice: 2.**
 
 ## Design
+> **Superseded in part:** the architect review and Kate's decisions below take precedence (17:37 UTC, `--scheduled` with no mutation check, `npm ci --ignore-scripts`, red only on a crash or an undelivered alert, `mutation-runs.json` not committed).
+
 - **Workflow:** `.github/workflows/check-daily.yml` **in the notes repo**. It checks out the notes, then checks out `kcoffie/dog-boarding` at `main` into `app/`. It moves the notes checkout to `app/notes/`, so `privatePath` finds it as it does locally. It runs `npm ci` and then `npm run check:daily`.
 - **Schedule:** daily at 17:30 UTC (9:30am PST / 10:30am PDT), weekends included. That's after ops-watch (17:00 UTC) and the 8:30 roster. The time is UTC; the DST note goes at the top of the workflow, as in the others.
 - **History:**

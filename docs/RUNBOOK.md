@@ -8,7 +8,7 @@
 
 ## Quick health check
 
-**One command (#403, REQ-662):** `npm run check:daily` (add `--all` to list info and pass lines). It reads production read-only and prints a `fail` / `warn` / `info` / `pass` line per check: rosters due so far today, nightly jobs, the schedule run's guards, the booking-site session, the queue, the latest Integration Check, sync-reconcile reports, alerts in the last 26 h, same-dog overlaps, missing rates, requests, status changes and live payments. A warning still open after 48 h becomes a `fail`. It exits 1 on any `fail` (2 if it crashed), and appends each run to `notes/checks/history.jsonl` (private notes) or `out/check-daily-history.jsonl`. **Scheduled (#413):** a workflow in the private notes repo runs `check:daily --scheduled` daily at 17:37 UTC (logs private). It skips the mutation check, alerts Kate on Telegram only when a new fail appears, writes the `cron_health` row `check-daily`, and commits the history to the notes. `history.jsonl` is union-merged there, so `session:start` pulls the notes with rebase. If it stops, ops-watch reports it; to re-run, use the workflow's "Run workflow" button in the notes repo. Production deploy: `npm run check:deploy`.
+**One command (#403, REQ-662):** `npm run check:daily` (add `--all` to list info and pass lines). It reads production read-only and prints a `fail` / `warn` / `info` / `pass` line per check: rosters due so far today, nightly jobs, the schedule run's guards, the booking-site session, the queue, the latest Integration Check, sync-reconcile reports, alerts in the last 26 h, same-dog overlaps, missing rates, requests, status changes and live payments. A warning still open after 48 h becomes a `fail`. It exits 1 on any `fail` (2 if it crashed), and appends each run to `notes/checks/history.jsonl` (private notes) or `out/check-daily-history.jsonl`. **Scheduled (#413):** a workflow in the private notes repo runs `check:daily --scheduled` daily at 17:37 UTC (logs private). It skips the mutation check, alerts Kate on Telegram only when a new fail appears, writes the `cron_health` row `check-daily`, and commits the history to the notes. `history.jsonl` is union-merged there, so `session:start` pulls the notes with rebase. ops-watch reports a stopped run from #413's follow-up PR (until then only a crash shows, as a red run). An alert that wasn't delivered is retried by the next run. To re-run, use the workflow's "Run workflow" button in the notes repo. Production deploy: `npm run check:deploy`.
 
 **Mutation score (#407, REQ-663):** `check:daily` also reads the newest 10 finished `Mutation` runs on main through the GitHub CLI (`gh` must be signed in: job logs need auth even on a public repo). Each run's score is read from its log once and cached in `mutation-runs.json` next to the history (that file is the score over time). A drop of 1 point or more, no run in 8 days, or a newest run that didn't succeed = `warn`. If `gh` isn't available the line is a `warn` and every other check still runs.
 
@@ -381,15 +381,15 @@ All secrets must be **Repository secrets** (not environment secrets) for workflo
 
 | Secret | Used by | Notes |
 |---|---|---|
-| `VITE_SUPABASE_URL` | All workflows | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | All workflows | Never expose to browser |
+| `VITE_SUPABASE_URL` | All workflows (+ **notes repo**: check-daily, #413) | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | All workflows (+ **notes repo**: check-daily, #413) | Never expose to browser. Rotate: update here, Vercel **and** the notes repo |
 | `EXTERNAL_SITE_USERNAME` | integration-check | **Unused since #324** (the check never logs in); Kate may delete it |
 | `EXTERNAL_SITE_PASSWORD` | integration-check | **Unused since #324**; Kate may delete it |
 | `META_PHONE_NUMBER_ID` | notify workflows | From Meta app dashboard |
 | `META_WHATSAPP_TOKEN` | notify workflows | System user token — never expires |
 | `NOTIFY_RECIPIENTS` | notify workflows | E.164, comma-separated |
 | `ROSTER_CHANNEL` | Vercel env (not a secret) | Required. `telegram` = roster to Kate only, intraday off (REQ-655) |
-| `TELEGRAM_BOT_TOKEN` | integration-check, health-check, gmail-monitor (+ Vercel: ops-watch, send-question) | `@qap_alert_bot` token from @BotFather. Rotate with `/revoke`, then update GitHub **and** Vercel |
+| `TELEGRAM_BOT_TOKEN` | integration-check, health-check, gmail-monitor (+ Vercel: ops-watch, send-question; + **notes repo**: check-daily, #413) | `@qap_alert_bot` token from @BotFather. Rotate with `/revoke`, then update GitHub, Vercel **and** the notes repo |
 | `TELEGRAM_ALERT_CHAT_ID` | same as above | Kate's private chat with the bot (from `getUpdates` after she messages it once) |
 | `ANTHROPIC_API_KEY` | gmail-monitor | Optional one-line summary of each alert email (plain `fetch`, no SDK); skipped if unset |
 | `GMAIL_CLIENT_ID` | gmail-monitor | Google Cloud OAuth2 |

@@ -18,7 +18,8 @@
  *
  * Scheduled runs (#413): `--scheduled` is the daily workflow in the private notes repo. It skips
  * the mutation check (its previous results are carried forward), sends one Telegram alert when a
- * new fail appears, and writes the cron_health 'check-daily' heartbeat that ops-watch reads.
+ * new fail appears, and writes the cron_health 'check-daily' heartbeat (ops-watch reads it from
+ * #413's follow-up PR).
  * Sessions never write the heartbeat, so a session run can't hide a dead schedule.
  * Exit codes (EXIT): 0 nothing failed, 1 something failed, 2 the check crashed. A scheduled run
  * that finished exits 0, or 1 when its alert wasn't delivered (exitCodeAfterAlert).
@@ -31,8 +32,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
-import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, EXIT, latestEntry, carryForward, scheduledAlert, heartbeat } from '../src/lib/dailyCheck.js';
-import { alertAndLog, exitCodeAfterAlert } from '../src/lib/alertKate.js';
+import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carryForward, scheduledAlert, finishRun, EXIT } from '../src/lib/dailyCheck.js';
+import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
 
@@ -146,26 +147,27 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
   // real-moment: the time this check ran
   console.log(`\n[check-daily] ${now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT: ${counts.fail} fail, ${counts.warn} warn, ${counts.info} info, ${counts.pass} pass${showAll ? '' : ' (--all lists info and pass)'}`);
 
-  mkdirSync(dirname(HISTORY), { recursive: true });
-  appendFileSync(HISTORY, JSON.stringify(historyEntry(now, counts, results, mutation.metric)) + '\n');
-  console.log(`[check-daily] history: ${HISTORY.slice(ROOT.length + 1)}`);
-
+  // A scheduled run alerts first, so the history line records whether the alert got through
+  // (an undelivered alert is retried by the next run: newFails)
+  let alerted = null;
   if (scheduled) {
     const text = scheduledAlert(results, previous);
-    const alerted = text ? await alertAndLog(db, 'check-daily', text) : null;
+    alerted = text ? await alertAndLog(db, 'check-daily', text) : null;
     console.log(`[check-daily] alert: ${text ? (alerted ? 'delivered' : 'NOT delivered') : 'no new fail'}`);
-    const beat = heartbeat({ counts, alerted });
-    await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
-    // The workflow goes red (GitHub emails Kate) only when the alert wasn't delivered: an open fail
-    // already alerted once, and a red run every day would repeat it (Kate, 2026-12-03)
-    process.exit(exitCodeAfterAlert(alerted));
   }
-  process.exit(exitCode);
+  mkdirSync(dirname(HISTORY), { recursive: true });
+  const entry = historyEntry(now, counts, results, mutation.metric);
+  appendFileSync(HISTORY, JSON.stringify(scheduled ? { ...entry, alerted } : entry) + '\n');
+  console.log(`[check-daily] history: ${HISTORY.slice(ROOT.length + 1)}`);
+  await finish({ scheduled, exitCode, counts, alerted });
 })().catch(async (err) => {
   console.error(`[check-daily] crashed: ${err.message}`);
-  if (scheduled) {
-    const beat = heartbeat({ crashed: err.message });
-    await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
-  }
-  process.exit(EXIT.crash);
+  await finish({ scheduled, crashed: err.message });
 });
+
+/** End the run as finishRun decides (the rules and their tests are in dailyCheck.js). */
+async function finish(run) {
+  const { exit, writeHeartbeat, beat } = finishRun(run);
+  if (writeHeartbeat) await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
+  process.exit(exit);
+}

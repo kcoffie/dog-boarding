@@ -119,7 +119,16 @@ Five jobs run back-to-back each evening with 5-minute gaps to ensure each step c
 
 ## The Monitoring Jobs
 
-Three jobs that run independently of the sync pipeline to catch failures the pipeline cannot detect about itself.
+Jobs that run independently of the sync pipeline to catch failures the pipeline cannot detect about itself.
+
+### `check-daily` — 17:37 UTC daily (#413, REQ-662)
+**What:** `check:daily --scheduled`, the same health check a working session starts with, run every day from a workflow in the **private notes repo** (`.github/workflows/check-daily.yml` there). The repo is private because the output and history hold booking IDs, and a public repo's Actions logs are public. It commits the history to the notes and alerts Kate on Telegram only when a new fail appears. It also writes the `cron_health` row `check-daily`; ops-watch watches that row from #413's follow-up PR.
+
+**Why:** without it, warnings only age (48 h → fail) on days with a session.
+
+**Goes red only** on a crash (exit 2) or an undelivered alert (exit 1, retried next run). An open fail is reported once, not daily.
+
+**Secrets (notes repo):** `VITE_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID`.
 
 ### `integration-check` — 1am, 9am, 5pm PDT (3× daily)
 **What:** The main system health check. Uses Playwright (real browser) to render the AGYD schedule page, compares what it sees against what's in the DB, and sends the report to Kate (Telegram, REQ-652).
