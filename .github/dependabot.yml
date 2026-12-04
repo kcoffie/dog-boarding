@@ -28,6 +28,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@vitest/*"
         update-types: ["version-update:semver-major"]
+      # @testing-library/jest-dom 8 needs vitest 5 (npm ERESOLVE with vitest 4): held with it (#417).
+      - dependency-name: "@testing-library/jest-dom"
+        update-types: ["version-update:semver-major"]
       # vite 8 + @vitejs/plugin-react 6: Babel peer conflict (#284).
       - dependency-name: "vite"
         update-types: ["version-update:semver-major"]
