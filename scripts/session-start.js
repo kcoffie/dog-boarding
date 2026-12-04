@@ -27,7 +27,8 @@ function step(name, status, detail) {
 
 // 1. Pull: notes always; main only when it's the branch checked out
 if (existsSync(NOTES)) {
-  const r = run('git', ['-C', NOTES, 'pull', '--ff-only', '-q']);
+  // Rebase, not fast-forward only: the scheduled daily check commits to the notes every day (#413)
+  const r = run('git', ['-C', NOTES, 'pull', '--rebase', '--autostash', '-q']);
   step('notes pull', r.code ? 'fail' : 'pass', r.code ? r.out.split('\n')[0] : '');
 } else {
   step('notes pull', 'info', 'no notes/ (private notes not cloned)');
