@@ -326,7 +326,7 @@ describe('session end: every PR merged today has a recorded review (#414)', () =
     ]);
   });
   it('gh failing = open with its first line, never read as "none merged"', () => {
-    expect(reviewOpen({ code: 1, stdout: '', out: 'gh: not logged in\nmore' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list today's merged PRs (gh: not logged in)"]);
+    expect(reviewOpen({ code: 1, stdout: '', out: '\n  gh: not logged in\nmore' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list today's merged PRs (gh: not logged in)"]);
     expect(reviewOpen({ code: 4, stdout: '', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list today's merged PRs (exit 4)"]);
   });
   it('gh output that is not a JSON list = open', () => {
