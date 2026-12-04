@@ -18,8 +18,10 @@ updates:
     commit-message:
       prefix: "chore(deps):"
     ignore:
-      # satori is pinned at 0.26.0: 0.35+ crashes the roster image functions on Vercel (#246).
-      # Upgrade by hand, and check /api/roster-image in production after.
+      # satori is pinned exactly at 0.33.5 (#416): keep it within 0.33.5–0.34.x. Below 0.33.5 is the
+      # unescaped-SVG advisory. Vercel needs harfbuzzjs's hb.wasm in includeFiles (vercel.json), or
+      # the image functions crash at load (#246, #416). Upgrade by hand, check a preview/** deploy's
+      # image endpoints before merging, and production after.
       - dependency-name: "satori"
       # Held majors. Each would turn the whole dev-dependency PR red, so they wait here until
       # their issue is fixed, then come off this list.

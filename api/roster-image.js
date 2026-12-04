@@ -891,7 +891,7 @@ export function computeWeekendImageHeight(arriving, departing) {
 /**
  * Build the full satori element tree for the weekend roster image.
  */
-function buildWeekendLayout(arriving, departing, displayFri, displayMon) {
+export function buildWeekendLayout(arriving, departing, displayFri, displayMon) {
   const headerDates = formatWeekendHeaderDates(displayFri, displayMon);
   const availableWidth = IMAGE_WIDTH - OUTER_PAD * 2;
 

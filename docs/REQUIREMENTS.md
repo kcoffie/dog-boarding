@@ -1325,8 +1325,10 @@ The `workers` table stores the known roster of workers with their external UIDs,
 - Green `+` for newly added dogs (series not in yesterday's set), red strikethrough for removed dogs
 - `getPictureOfDay()` in `src/lib/pictureOfDay.js` computes worker diffs from `daytime_appointments`
 - Boarding dogs shown in a separate section below worker rosters
+- `satori` pinned exactly to a patched release, 0.33.5–0.34.x: not below 0.33.5 (unescaped SVG, #416). 0.33+ loads harfbuzzjs's `hb.wasm` at run time, so `vercel.json` must list it in `includeFiles` for both image functions; without it they crash at load (preview 12-04, likely also #246's 0.35 crash). 0.35+ stays untried until a preview passes
+- A name holding markup characters (`<`, `&`, `"`, `</svg>`) shows as written and adds no SVG markup (#416; guards our text, which 0.26.0 already escaped; the advisory's fix comes from the version)
 
-**Tests:** Manual/visual; `src/__tests__/lib/pictureOfDay.test.js` covers diff logic
+**Tests:** `src/__tests__/imageRenderReal.test.js` renders the daily, weekend and intraday images through the real satori + resvg and checks the satori pin and the `hb.wasm` include; `src/__tests__/lib/pictureOfDay.test.js` covers diff logic
 
 ---
 
