@@ -131,7 +131,7 @@ const DAILY_CHECK_MAX_AGE_HOURS = 30;
  * one missed day is a finding.
  * A `success` row may still hold fails: the check alerts on those itself.
  * @param {{ last_ran_at: string, status: string, error_msg: string|null }|null} row
- *   the `check-daily` row of `cron_health`
+ *   the newest scheduled `check-daily` run in `cron_health_log` (manual runs don't count)
  */
 export function checkDailyCheck(row, now) {
   if (!row) return ['Daily check has never recorded a scheduled run'];

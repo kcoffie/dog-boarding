@@ -108,19 +108,26 @@ describe('alert only when a new fail appears (Kate, 2026-12-03)', () => {
 describe('the heartbeat row ops-watch reads', () => {
   const counts = { pass: 10, info: 2, warn: 1, fail: 1 };
   it('the check finished, no alert needed = success, with the counts', () => {
-    expect(heartbeat({ counts, alerted: null })).toEqual({ status: 'success', result: { counts, alerted: null }, error: null });
+    expect(heartbeat({ counts, alerted: null })).toEqual({ status: 'success', result: { counts, alerted: null, event: null }, error: null });
   });
   it('the check finished and its alert was delivered = success (the fails are in result)', () => {
-    expect(heartbeat({ counts, alerted: true })).toEqual({ status: 'success', result: { counts, alerted: true }, error: null });
+    expect(heartbeat({ counts, alerted: true })).toEqual({ status: 'success', result: { counts, alerted: true, event: null }, error: null });
   });
   it('an alert that was not delivered = failure', () => {
-    expect(heartbeat({ counts, alerted: false })).toEqual({ status: 'failure', result: { counts, alerted: false }, error: 'check:daily alert not delivered' });
+    expect(heartbeat({ counts, alerted: false })).toEqual({ status: 'failure', result: { counts, alerted: false, event: null }, error: 'check:daily alert not delivered' });
   });
   it('a crash = failure naming the error', () => {
-    expect(heartbeat({ crashed: 'history line 3 has no valid "at"' })).toEqual({ status: 'failure', result: null, error: 'check:daily crashed: history line 3 has no valid "at"' });
+    expect(heartbeat({ crashed: 'history line 3 has no valid "at"' })).toEqual({ status: 'failure', result: { event: null }, error: 'check:daily crashed: history line 3 has no valid "at"' });
   });
   it('nothing given = success with empty counts', () => {
-    expect(heartbeat({})).toEqual({ status: 'success', result: { counts: null, alerted: null }, error: null });
+    expect(heartbeat({})).toEqual({ status: 'success', result: { counts: null, alerted: null, event: null }, error: null });
+  });
+  it('#413: a run records how it was started, so ops-watch can ignore manual runs', () => {
+    expect(heartbeat({ counts, alerted: null, event: 'schedule' }).result.event).toBe('schedule');
+    expect(heartbeat({ counts, alerted: null, event: 'workflow_dispatch' }).result.event).toBe('workflow_dispatch');
+  });
+  it('#413: a crash records how the run was started too', () => {
+    expect(heartbeat({ crashed: 'boom', event: 'workflow_dispatch' }).result).toEqual({ event: 'workflow_dispatch' });
   });
 });
 
@@ -132,18 +139,22 @@ describe('how a run ends (exit code, heartbeat)', () => {
   });
   it('a scheduled run that finished with fails and no new alert exits 0 and writes a success heartbeat', () => {
     expect(finishRun({ scheduled: true, exitCode: 1, counts, alerted: null })).toEqual(
-      { exit: 0, writeHeartbeat: true, beat: { status: 'success', result: { counts, alerted: null }, error: null } });
+      { exit: 0, writeHeartbeat: true, beat: { status: 'success', result: { counts, alerted: null, event: null }, error: null } });
   });
   it('a scheduled run whose alert was delivered exits 0', () => {
     expect(finishRun({ scheduled: true, exitCode: 1, counts, alerted: true }).exit).toBe(0);
   });
   it('a scheduled run whose alert was not delivered exits 1 and writes a failure heartbeat', () => {
     expect(finishRun({ scheduled: true, exitCode: 1, counts, alerted: false })).toEqual(
-      { exit: 1, writeHeartbeat: true, beat: { status: 'failure', result: { counts, alerted: false }, error: 'check:daily alert not delivered' } });
+      { exit: 1, writeHeartbeat: true, beat: { status: 'failure', result: { counts, alerted: false, event: null }, error: 'check:daily alert not delivered' } });
   });
   it('a scheduled crash exits 2 and writes a failure heartbeat naming the error', () => {
     expect(finishRun({ scheduled: true, crashed: 'boom' })).toEqual(
-      { exit: 2, writeHeartbeat: true, beat: { status: 'failure', result: null, error: 'check:daily crashed: boom' } });
+      { exit: 2, writeHeartbeat: true, beat: { status: 'failure', result: { event: null }, error: 'check:daily crashed: boom' } });
+  });
+  it('#413: a scheduled run passes how it was started into the heartbeat (finished or crashed)', () => {
+    expect(finishRun({ scheduled: true, counts, alerted: null, event: 'schedule' }).beat.result.event).toBe('schedule');
+    expect(finishRun({ scheduled: true, crashed: 'boom', event: 'workflow_dispatch' }).beat.result.event).toBe('workflow_dispatch');
   });
   it('a session crash exits 2 and writes no heartbeat', () => {
     expect(finishRun({ scheduled: false, crashed: 'boom' })).toEqual({ exit: 2, writeHeartbeat: false, beat: null });

@@ -406,13 +406,15 @@ export function scheduledAlert(results, previous) {
  * The heartbeat row a scheduled run writes (cron_health 'check-daily'): success when the check
  * finished and any alert was delivered (its fails are in result), failure on a crash or an alert
  * that wasn't delivered. ops-watch reads it.
- * @param {{ crashed?: string | null, counts?: object | null, alerted?: boolean | null }} run
+ * `result.event` records how the run was started (GitHub's event name: 'schedule' or
+ * 'workflow_dispatch'), so ops-watch can judge the schedule by scheduled runs alone (#413).
+ * @param {{ crashed?: string | null, counts?: object | null, alerted?: boolean | null, event?: string | null }} run
  *   alerted: null = no alert needed, true = delivered, false = not delivered
  * @returns {{ status: 'success'|'failure', result: object | null, error: string | null }}
  */
-export function heartbeat({ crashed = null, counts = null, alerted = null }) {
-  if (crashed) return { status: 'failure', result: null, error: `check:daily crashed: ${crashed}` };
-  const result = { counts, alerted };
+export function heartbeat({ crashed = null, counts = null, alerted = null, event = null }) {
+  if (crashed) return { status: 'failure', result: { event }, error: `check:daily crashed: ${crashed}` };
+  const result = { counts, alerted, event };
   if (alerted === false) return { status: 'failure', result, error: 'check:daily alert not delivered' };
   return { status: 'success', result, error: null };
 }
@@ -425,8 +427,8 @@ export function heartbeat({ crashed = null, counts = null, alerted = null }) {
  * @param {{ scheduled: boolean, exitCode?: number, counts?: object | null, alerted?: boolean | null, crashed?: string | null }} run
  * @returns {{ exit: number, writeHeartbeat: boolean, beat: ReturnType<typeof heartbeat> | null }}
  */
-export function finishRun({ scheduled, exitCode = EXIT.ok, counts = null, alerted = null, crashed = null }) {
-  if (crashed) return { exit: EXIT.crash, writeHeartbeat: scheduled, beat: scheduled ? heartbeat({ crashed }) : null };
+export function finishRun({ scheduled, exitCode = EXIT.ok, counts = null, alerted = null, crashed = null, event = null }) {
+  if (crashed) return { exit: EXIT.crash, writeHeartbeat: scheduled, beat: scheduled ? heartbeat({ crashed, event }) : null };
   if (!scheduled) return { exit: exitCode, writeHeartbeat: false, beat: null };
-  return { exit: alerted === false ? EXIT.fail : EXIT.ok, writeHeartbeat: true, beat: heartbeat({ counts, alerted }) };
+  return { exit: alerted === false ? EXIT.fail : EXIT.ok, writeHeartbeat: true, beat: heartbeat({ counts, alerted, event }) };
 }

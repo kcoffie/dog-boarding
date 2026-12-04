@@ -58,11 +58,17 @@ function makeDeps(supabase) {
       return rows[0] ?? null;
     },
 
-    /** The scheduled daily check's heartbeat (#413), written only by scheduled runs. */
+    /**
+     * The newest scheduled run of the daily check (#413), from the run log: a manual re-run
+     * ('workflow_dispatch') must not hide a schedule that stopped. Runs from before the event was
+     * recorded (no `result.event`) still count.
+     */
     async loadDailyCheckHealth() {
-      const rows = await must(supabase.from('cron_health').select('last_ran_at, status, error_msg')
-        .eq('cron_name', 'check-daily').limit(1));
-      return rows[0] ?? null;
+      const rows = await must(supabase.from('cron_health_log').select('ran_at, status, error_msg')
+        .eq('cron_name', 'check-daily').or('result->>event.is.null,result->>event.eq.schedule')
+        .order('ran_at', { ascending: false }).limit(1));
+      const row = rows[0];
+      return row ? { last_ran_at: row.ran_at, status: row.status, error_msg: row.error_msg } : null;
     },
 
     async loadSiteAccess() {
