@@ -150,3 +150,76 @@ export function ageText(fromIso, now) {
   return hours < 48 ? `${Math.floor(hours)} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
+
+/** Today's date in San Francisco, as YYYY-MM-DD (every date in this project is SF time). */
+export function sfDate(now) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+/**
+ * Is the handoff's plan new (#414)? Its current "Next session" heading must name today (SF) and
+ * differ from the heading session:start printed: two sessions on one day would otherwise pass with
+ * the earlier session's plan. No recorded start heading = only the date is checked.
+ * @param {string} md  the handoff
+ * @param {string} today  YYYY-MM-DD
+ * @param {string | null} startHeading  the heading at session start, or null
+ * @returns {string[]}  open items (none = current)
+ */
+export function handoffOpen(md, today, startHeading) {
+  const next = currentNextSession(md);
+  if (!next) return ['handoff: no "▶ Next session" section'];
+  const out = [];
+  if (!next.heading.includes(today)) out.push(`handoff: "Next session" is not dated today (${today}): ${next.heading}`);
+  if (startHeading && next.heading === startHeading) out.push('handoff: "Next session" is the one this session started with (not rewritten)');
+  return out;
+}
+
+const DEPENDABOT = /dependabot/i;
+
+/**
+ * PRs merged today (SF) with no recorded review (#414). A review row matches by its Ref: the
+ * PR's branch, "#N" or "PR #N". Dependabot PRs get no reviewer run, so they're skipped.
+ * @param {{ number: number, headRefName: string, mergedAt: string, author?: { login?: string } }[]} merged
+ * @param {{ Ref: string }[]} reviews  the ledger's Reviews rows
+ * @param {string} today  YYYY-MM-DD
+ * @returns {string[]}  open items
+ */
+export function unreviewedMerges(merged, reviews, today) {
+  const refs = new Set(reviews.map((r) => String(r.Ref).trim()));
+  return merged
+    .filter((pr) => sfDate(new Date(pr.mergedAt)) === today && !DEPENDABOT.test(pr.author?.login ?? '') && !DEPENDABOT.test(pr.headRefName))
+    .filter((pr) => ![pr.headRefName, `#${pr.number}`, `PR #${pr.number}`].some((ref) => refs.has(ref)))
+    .map((pr) => `review: PR #${pr.number} (${pr.headRefName}) merged today with no recorded review (npm run ledger:review)`);
+}
+
+/**
+ * The review check from its raw inputs (#414), so no rule lives in the runner: a failed or
+ * unreadable `gh pr list` is open (never read as "none merged"); a missing or broken ledger counts
+ * as no reviews (ledger:data reports a broken one separately).
+ * @param {{ code: number, stdout: string, out: string }} ghRun  `gh pr list --state merged --json number,headRefName,mergedAt,author`
+ * @param {string | null} ledgerMd
+ * @param {string} today
+ * @param {(md: string) => { reviews: { Ref: string }[] }} parseLedger
+ */
+export function reviewOpen(ghRun, ledgerMd, today, parseLedger) {
+  if (ghRun.code !== 0) return [`review: couldn't list today's merged PRs (${ghRun.out.trim().split('\n')[0] || `exit ${ghRun.code}`})`];
+  let merged;
+  try { merged = JSON.parse(ghRun.stdout); } catch { return ['review: today\'s merged PRs could not be read (gh output is not JSON)']; }
+  if (!Array.isArray(merged)) return ['review: today\'s merged PRs could not be read (gh output is not a list)'];
+  let reviews = [];
+  try { if (ledgerMd != null) reviews = parseLedger(ledgerMd).reviews; } catch { reviews = []; }
+  return unreviewedMerges(merged, reviews, today);
+}
+
+/**
+ * The heading session:start recorded (out/session-start.json), from the file's text.
+ * @param {string | null} text  null when the file is missing
+ * @returns {{ heading: string | null, open: string[] }}
+ */
+export function startMarker(text) {
+  if (text == null) return { heading: null, open: [] };
+  try {
+    const h = JSON.parse(text).heading;
+    return typeof h === 'string' && h ? { heading: h, open: [] } : { heading: null, open: ['handoff: out/session-start.json has no heading'] };
+  } catch { return { heading: null, open: ['handoff: out/session-start.json is unreadable'] }; }
+}

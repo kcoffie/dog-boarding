@@ -7,7 +7,7 @@
  * The judgment part (what to dig into, what to ask) is the `session-start` skill.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './privatePath.js';
 import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState, pullPlan, startExit } from '../src/lib/sessionRitual.js';
@@ -55,7 +55,11 @@ for (const [name, args] of [['check:daily', ['run', '-s', 'check:daily']], ['che
   step(name, r.code ? 'fail' : 'pass', '');
 }
 
-// 4. The plan
+// 4. The plan; its heading is recorded (out/, git-ignored) so session:end can tell it was rewritten (#414)
+if (next) {
+  mkdirSync(join(ROOT, 'out'), { recursive: true });
+  writeFileSync(join(ROOT, 'out', 'session-start.json'), `${JSON.stringify({ at: new Date().toISOString(), heading: next.heading })}\n`);
+}
 if (next) console.log(`\n=== ${next.heading} ===\n${next.body}`);
 else console.log('\n[session:start] no "▶ Next session" section found in notes/SESSION_HANDOFF.md');
 
