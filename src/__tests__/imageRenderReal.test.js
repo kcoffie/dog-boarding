@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The roster, weekend and intraday images rendered for real: satori and resvg are NOT mocked (#416).
- * @requirements REQ-610
+ * @requirements REQ-610, REQ-630
  *
  * The other image tests mock satori, so a satori upgrade that breaks rendering, or text that
  * escapes into SVG markup, would pass them. Here every layout goes through the real pipeline
@@ -90,4 +90,24 @@ describe('REQ-610: every image renders through the real satori and resvg (#416)'
       expect(new Resvg(shipped, { fitTo: { mode: 'width', value: WIDTH } }).render().height).toBe(height);
     });
   }
+});
+
+describe('REQ-610: satori stays pinned to a patched release that runs on Vercel (#416, #246)', () => {
+  // Below 0.33.5: the unescaped-SVG advisory. 0.35 and up: the image functions crashed on Vercel.
+  const ALLOWED = /^0\.(33\.([5-9]|\d{2,})|34\.\d+)$/;
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'));
+
+  it('package.json pins an exact version in the allowed range', () => {
+    expect(pkg.dependencies.satori).toMatch(ALLOWED);
+  });
+
+  it('the lock file installs that same version', () => {
+    expect(lock.packages['node_modules/satori'].version).toBe(pkg.dependencies.satori);
+  });
+
+  it('the range rule itself: 0.33.5 and 0.34.x pass; 0.33.4, 0.35.0, ^0.33.5 and 0.26.0 fail', () => {
+    expect(['0.33.5', '0.33.10', '0.34.0', '0.34.1'].filter((v) => ALLOWED.test(v))).toHaveLength(4);
+    expect(['0.33.4', '0.35.0', '^0.33.5', '~0.34.1', '0.26.0', '0.3.5'].filter((v) => ALLOWED.test(v))).toEqual([]);
+  });
 });

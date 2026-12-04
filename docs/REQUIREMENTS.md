@@ -1326,9 +1326,9 @@ The `workers` table stores the known roster of workers with their external UIDs,
 - `getPictureOfDay()` in `src/lib/pictureOfDay.js` computes worker diffs from `daytime_appointments`
 - Boarding dogs shown in a separate section below worker rosters
 - `satori` pinned exactly to a patched release, 0.33.5–0.34.x: not below 0.33.5 (unescaped SVG, #416), not 0.35+ (crashes on Vercel, #246)
-- A name holding markup characters (`<`, `&`, `"`, `</svg>`) shows as written and adds no SVG markup (#416)
+- A name holding markup characters (`<`, `&`, `"`, `</svg>`) shows as written and adds no SVG markup (#416; guards our text, which 0.26.0 already escaped; the advisory's fix comes from the version)
 
-**Tests:** `src/__tests__/imageRenderReal.test.js` renders the daily, weekend and intraday images through the real satori + resvg; `src/__tests__/lib/pictureOfDay.test.js` covers diff logic
+**Tests:** `src/__tests__/imageRenderReal.test.js` renders the daily, weekend and intraday images through the real satori + resvg and checks the satori pin; `src/__tests__/lib/pictureOfDay.test.js` covers diff logic
 
 ---
 
