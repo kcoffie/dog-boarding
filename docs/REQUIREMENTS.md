@@ -1526,7 +1526,7 @@ A daily Vercel cron (`/api/ops-watch`, 17:00 UTC) checks the outcomes the client
 - Each run is recorded in `cron_health` as `ops-watch`: `success` when every check ran and the alert (if any) went out, otherwise `failure`
 - `cron-health-check` reports `ops-watch` when its last run is more than 26 h old
 - **Schedule scan (#275):** one finding, from the `schedule` row of `cron_health`, in this order: no row; last run more than 26 h ago; still `started` (hung or killed); `failure` (with its error); `result.action` is `session_cleared`; `result.found` is 0. A successful scan with no recorded `result` isn't treated as found = 0
-- **Scheduled daily check (#413, REQ-662):** one finding, from the `check-daily` row of `cron_health`, in this order: no row; last run more than 30 h ago (a normal row is about 23.5 h old at 17:00 UTC, so a run started up to ~6 h late passes and a missed day is a finding); `failure` (with its error). A `success` row whose check found fails is not a finding: the check alerted on those itself
+- **Scheduled daily check (#413, REQ-662):** one finding, from the `check-daily` row of `cron_health`, in this order: no row; last run more than 30 h ago (ops-watch runs 17:00–17:59 UTC, so a normal row is at most ~24.5 h old; a run started ~5 h late passes and a missed day is a finding); `failure` (with its error). A `success` row whose check found fails is not a finding: the check alerted on those itself
 
 **Tests:** `src/__tests__/opsWatch.test.js`
 

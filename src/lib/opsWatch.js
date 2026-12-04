@@ -126,8 +126,9 @@ const DAILY_CHECK_MAX_AGE_HOURS = 30;
 /**
  * The scheduled daily check (#413, REQ-662) still runs. It runs from GitHub (the private notes repo),
  * so a schedule GitHub stops would otherwise be silent: this rule watches its heartbeat from Vercel.
- * 30 h: ops-watch (17:00 UTC) normally sees a row about 23.5 h old (17:37 UTC the day before), so a
- * run GitHub starts up to ~6 h late still passes and one missed day is a finding.
+ * 30 h: ops-watch runs between 17:00 and 17:59 UTC, so it normally sees a row up to ~24.5 h old
+ * (17:37 UTC the day before) or minutes old (today's). A run GitHub starts ~5 h late still passes;
+ * one missed day is a finding.
  * A `success` row may still hold fails: the check alerts on those itself.
  * @param {{ last_ran_at: string, status: string, error_msg: string|null }|null} row
  *   the `check-daily` row of `cron_health`

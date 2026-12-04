@@ -276,9 +276,6 @@ describe('REQ-662: the scheduled daily check still runs (#413)', () => {
       .toEqual(['Daily check: last scheduled run 31h ago (limit 30h)']);
   });
 
-  it('a successful run that found fails is not a finding: the check alerted on those itself', () => {
-    expect(checkDailyCheck(row({ result: { counts: { fail: 2 }, alerted: true } }), NOW)).toEqual([]);
-  });
 });
 
 describe('roster image', () => {

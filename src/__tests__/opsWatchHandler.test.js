@@ -152,8 +152,10 @@ describe('what the rules are given', () => {
     await call(AUTH, { dryRun: '1' });
     const eqs = calls.filter(([t, m]) => t === 'cron_health' && m === 'eq').map(([, , ...a]) => a);
     expect(eqs).toEqual([['cron_name', 'schedule'], ['cron_name', 'check-daily']]);
-    const cols = calls.filter(([t, m]) => t === 'cron_health' && m === 'select').map(([, , c]) => c);
-    expect(cols[2].split(',').map((c) => c.trim())).toEqual(expect.arrayContaining(['last_ran_at', 'status', 'error_msg']));
+    // The select call just before the check-daily eq() is that query's columns.
+    const at = calls.findIndex(([t, m, k, v]) => t === 'cron_health' && m === 'eq' && k === 'cron_name' && v === 'check-daily');
+    const [, , cols] = calls.slice(0, at).filter(([t, m]) => t === 'cron_health' && m === 'select').at(-1);
+    expect(cols.split(',').map((c) => c.trim())).toEqual(expect.arrayContaining(['last_ran_at', 'status', 'error_msg']));
   });
 
   it('REQ-662: no check-daily row in production is a finding (#413)', async () => {
