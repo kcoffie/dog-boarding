@@ -1526,6 +1526,7 @@ A daily Vercel cron (`/api/ops-watch`, 17:00 UTC) checks the outcomes the client
 - Each run is recorded in `cron_health` as `ops-watch`: `success` when every check ran and the alert (if any) went out, otherwise `failure`
 - `cron-health-check` reports `ops-watch` when its last run is more than 26 h old
 - **Schedule scan (#275):** one finding, from the `schedule` row of `cron_health`, in this order: no row; last run more than 26 h ago; still `started` (hung or killed); `failure` (with its error); `result.action` is `session_cleared`; `result.found` is 0. A successful scan with no recorded `result` isn't treated as found = 0
+- **Scheduled daily check (#413, REQ-662):** one finding, from the `check-daily` row of `cron_health`, in this order: no row; last run more than 30 h ago (a normal row is about 23.5 h old at 17:00 UTC, so a run started up to ~6 h late passes and a missed day is a finding); `failure` (with its error). A `success` row whose check found fails is not a finding: the check alerted on those itself
 
 **Tests:** `src/__tests__/opsWatch.test.js`
 
@@ -1782,8 +1783,9 @@ The production checks used to be a dozen hand-run queries at the start of each w
 - **Exit codes (#413):** 0 nothing failed, 1 something failed, 2 the check crashed. A scheduled run that finished exits 0, or 1 when its alert wasn't delivered, so its workflow goes red (and GitHub emails Kate) only then and on a crash: an open fail isn't repeated every day
 - **Scheduled runs (#413, `--scheduled`)** run daily at 17:37 UTC, weekends included, from a workflow in the private notes repo (its logs are private; the history holds booking IDs). They skip the mutation check and carry its previous results forward, marked `carried` and keeping their first sighting, so its warnings keep aging. They send one Telegram alert (job `check-daily`) only when a fail appears that wasn't a fail in the previous run (Kate, 2026-12-03). A scheduled run records `alerted` (true, false, or null when no alert was needed) in its history line; when the previous run's alert wasn't delivered, its fails count as new again, so the alert is retried. The alert gives the total fail count, how many are new, and up to 5 new fail lines, each cut to 200 characters, then "…and N more". They write the `cron_health` row `check-daily`: `success` when the check finished and any alert was delivered (counts and alert outcome in `result`), `failure` on a crash or an undelivered alert. Session runs never write it. The decision (exit code, heartbeat or not) is one function, `finishRun`
 - **No alert loop (#413):** a `check-daily` message is never read as an alert by the next run. ops-watch watches its undelivered sends like the other alert jobs
+- **Watched from outside GitHub (#413):** ops-watch (REQ-651) reports the `check-daily` row when it is missing, older than 30 h, or `failure`
 
-**Tests:** `src/__tests__/dailyCheck.test.js`, `src/__tests__/dailyCheckScheduled.test.js`
+**Tests:** `src/__tests__/dailyCheck.test.js`, `src/__tests__/dailyCheckScheduled.test.js`, `src/__tests__/opsWatch.test.js` (the ops-watch rule)
 
 ### REQ-663: Process metrics collected automatically
 **Added:** v6.12.0 | **Status:** Complete (#407)

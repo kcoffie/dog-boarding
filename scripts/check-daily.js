@@ -18,8 +18,8 @@
  *
  * Scheduled runs (#413): `--scheduled` is the daily workflow in the private notes repo. It skips
  * the mutation check (its previous results are carried forward), sends one Telegram alert when a
- * new fail appears, and writes the cron_health 'check-daily' heartbeat (ops-watch reads it from
- * #413's follow-up PR).
+ * new fail appears, and writes the cron_health 'check-daily' heartbeat, which ops-watch (Vercel)
+ * reports when it is missing, older than 30 h, or failed.
  * Sessions never write the heartbeat, so a session run can't hide a dead schedule.
  * Exit codes (EXIT): 0 nothing failed, 1 something failed, 2 the check crashed. A scheduled run
  * that finished exits 0, or 1 when its alert wasn't delivered (exitCodeAfterAlert).

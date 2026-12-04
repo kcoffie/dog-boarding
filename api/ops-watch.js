@@ -58,6 +58,13 @@ function makeDeps(supabase) {
       return rows[0] ?? null;
     },
 
+    /** The scheduled daily check's heartbeat (#413), written only by scheduled runs. */
+    async loadDailyCheckHealth() {
+      const rows = await must(supabase.from('cron_health').select('last_ran_at, status, error_msg')
+        .eq('cron_name', 'check-daily').limit(1));
+      return rows[0] ?? null;
+    },
+
     async loadSiteAccess() {
       const rows = await must(supabase.from('site_access').select('blocked_at, blocked_reason').eq('id', true).limit(1));
       return rows[0] ?? null;
