@@ -5,7 +5,7 @@
  * Boundaries faked: the handoff's markdown, vitest's output, and `git status --porcelain=v1 --branch`.
  */
 import { describe, it, expect } from 'vitest';
-import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState, openWork, pullPlan, startExit, repoOpenWork, endOpen, ageText, sfDate, handoffOpen, unreviewedMerges, reviewOpen, startMarker } from '../lib/sessionRitual.js';
+import { currentNextSession, baselineFrom, vitestSummary, compareSuite, gitState, openWork, pullPlan, startExit, repoOpenWork, endOpen, ageText, sfDate, sessionDays, handoffOpen, unreviewedMerges, reviewOpen, startMarker } from '../lib/sessionRitual.js';
 import { parseLedger } from '../lib/processMetrics.js';
 
 const HANDOFF = [
@@ -247,98 +247,135 @@ describe('today in San Francisco (#414)', () => {
   });
 });
 
-describe('session end: the handoff was rewritten today (#414)', () => {
-  const md = (heading) => `# H\n## ▶ Next session (${heading})\n1. step\n## Session 66\n`;
-  it('dated today and new since the start = nothing open', () => {
-    expect(handoffOpen(md('written end of session 66, 2026-12-03 ~7pm PT'), '2026-12-03', '▶ Next session (written end of session 65, 2026-12-03 ~4pm PT)')).toEqual([]);
+describe('session end: the session\'s days (#414)', () => {
+  const NOW = new Date('2026-12-04T08:20:00Z'); // 00:20 SF on 12-04
+  it('a session that ran past SF midnight checks the day it started and today', () => {
+    expect(sessionDays('2026-12-04T03:00:00Z', NOW)).toEqual(['2026-12-03', '2026-12-04']); // started 7pm SF 12-03
   });
-  it('dated another day = open, naming today and the heading', () => {
-    expect(handoffOpen(md('written end of session 65, 2026-12-02 ~4pm PT'), '2026-12-03', null)).toEqual([
-      'handoff: "Next session" is not dated today (2026-12-03): ▶ Next session (written end of session 65, 2026-12-02 ~4pm PT)',
+  it('started and ending the same SF day = that day only', () => {
+    expect(sessionDays('2026-12-04T08:05:00Z', NOW)).toEqual(['2026-12-04']);
+  });
+  it('no marker, or an unreadable time = today only', () => {
+    expect(sessionDays(null, NOW)).toEqual(['2026-12-04']);
+    expect(sessionDays('not a time', NOW)).toEqual(['2026-12-04']);
+  });
+  it('a marker 36 hours old or more is an earlier session\'s = today only; just under counts', () => {
+    expect(sessionDays('2026-12-02T20:20:00Z', NOW)).toEqual(['2026-12-04']);
+    expect(sessionDays('2026-12-02T20:21:00Z', NOW)).toEqual(['2026-12-02', '2026-12-04']);
+  });
+  it('a marker in the future (a later SF day) = today only', () => {
+    expect(sessionDays('2026-12-05T20:00:00Z', NOW)).toEqual(['2026-12-04']);
+  });
+});
+
+describe('session end: the handoff was rewritten this session (#414)', () => {
+  const md = (heading) => `# H\n## ▶ Next session (${heading})\n1. step\n## Session 66\n`;
+  const TODAY = ['2026-12-03'];
+  it('dated today and new since the start = nothing open', () => {
+    expect(handoffOpen(md('written end of session 66, 2026-12-03 ~7pm PT'), TODAY, '▶ Next session (written end of session 65, 2026-12-03 ~4pm PT)')).toEqual([]);
+  });
+  it('dated another day = open, naming the day and the heading', () => {
+    expect(handoffOpen(md('written end of session 65, 2026-12-02 ~4pm PT'), TODAY, null)).toEqual([
+      'handoff: "Next session" is not dated 2026-12-03: ▶ Next session (written end of session 65, 2026-12-02 ~4pm PT)',
     ]);
+  });
+  it('after midnight, a plan dated the day the session started counts; the message names both days', () => {
+    const days = ['2026-12-03', '2026-12-04'];
+    expect(handoffOpen(md('written end of session 66, 2026-12-03 ~11:50pm PT'), days, null)).toEqual([]);
+    expect(handoffOpen(md('2026-12-02'), days, null)).toEqual(['handoff: "Next session" is not dated 2026-12-03 or 2026-12-04: ▶ Next session (2026-12-02)']);
   });
   it('a second session on the same day that kept the first one\'s plan = open', () => {
     const h = 'written end of session 65, 2026-12-03 ~4pm PT';
-    expect(handoffOpen(md(h), '2026-12-03', `▶ Next session (${h})`)).toEqual(['handoff: "Next session" is the one this session started with (not rewritten)']);
+    expect(handoffOpen(md(h), TODAY, `▶ Next session (${h})`)).toEqual(['handoff: "Next session" is the one this session started with (not rewritten)']);
   });
   it('both wrong = both listed', () => {
     const h = 'written end of session 64, 2026-12-02';
-    expect(handoffOpen(md(h), '2026-12-03', `▶ Next session (${h})`)).toHaveLength(2);
+    expect(handoffOpen(md(h), TODAY, `▶ Next session (${h})`)).toEqual([
+      'handoff: "Next session" is not dated 2026-12-03: ▶ Next session (written end of session 64, 2026-12-02)',
+      'handoff: "Next session" is the one this session started with (not rewritten)',
+    ]);
   });
   it('no recorded start heading = only the date is checked', () => {
-    expect(handoffOpen(md('2026-12-03'), '2026-12-03', null)).toEqual([]);
+    expect(handoffOpen(md('2026-12-03'), TODAY, null)).toEqual([]);
   });
   it('no Next session section = open', () => {
-    expect(handoffOpen('# H\n## Session 66\n', '2026-12-03', null)).toEqual(['handoff: no "▶ Next session" section']);
+    expect(handoffOpen('# H\n## Session 66\n', TODAY, null)).toEqual(['handoff: no "▶ Next session" section']);
+  });
+  it('no handoff file = open, naming it', () => {
+    expect(handoffOpen(null, TODAY, null)).toEqual(['handoff: notes/SESSION_HANDOFF.md not found']);
   });
   it('a superseded section dated today does not count', () => {
     const text = '## ▶ Next session (2026-12-01)\nx\n## (superseded) ▶ Next session (2026-12-03)\ny';
-    expect(handoffOpen(text, '2026-12-03', null)).toHaveLength(1);
+    expect(handoffOpen(text, TODAY, null)).toEqual(['handoff: "Next session" is not dated 2026-12-03: ▶ Next session (2026-12-01)']);
   });
 });
 
 describe('session end: the start marker (#414)', () => {
   it('missing file = no heading, nothing open', () => {
-    expect(startMarker(null)).toEqual({ heading: null, open: [] });
+    expect(startMarker(null)).toEqual({ heading: null, at: null, open: [] });
   });
-  it('reads the heading', () => {
-    expect(startMarker('{"at":"2026-12-03T02:00:00Z","heading":"▶ Next session (x)"}\n')).toEqual({ heading: '▶ Next session (x)', open: [] });
+  it('reads the heading and the start time', () => {
+    expect(startMarker('{"at":"2026-12-03T02:00:00Z","heading":"▶ Next session (x)"}\n')).toEqual({ heading: '▶ Next session (x)', at: '2026-12-03T02:00:00Z', open: [] });
   });
   it('broken JSON = open, never silently skipped', () => {
-    expect(startMarker('{nope')).toEqual({ heading: null, open: ['handoff: out/session-start.json is unreadable'] });
+    expect(startMarker('{nope')).toEqual({ heading: null, at: null, open: ['handoff: out/session-start.json is unreadable'] });
   });
-  it('no heading, or an empty or non-text one = open', () => {
-    for (const t of ['{}', '{"heading":""}', '{"heading":3}']) expect(startMarker(t)).toEqual({ heading: null, open: ['handoff: out/session-start.json has no heading'] });
+  it('no heading, or an empty or non-text one = open (the time is still read)', () => {
+    for (const t of ['{}', '{"heading":""}', '{"heading":3}']) expect(startMarker(t)).toEqual({ heading: null, at: null, open: ['handoff: out/session-start.json has no heading'] });
+    expect(startMarker('{"at":"2026-12-03T02:00:00Z"}').at).toBe('2026-12-03T02:00:00Z');
+  });
+  it('a start time that isn\'t text is dropped', () => {
+    expect(startMarker('{"at":5,"heading":"h"}')).toEqual({ heading: 'h', at: null, open: [] });
   });
 });
 
-describe('session end: every PR merged today has a recorded review (#414)', () => {
+describe('session end: every PR merged this session has a recorded review (#414)', () => {
   const pr = (number, headRefName, mergedAt, login = 'someone') => ({ number, headRefName, mergedAt, author: { login } });
-  const TODAY = '2026-12-03';
+  const TODAY = ['2026-12-03'];
   const AM = '2026-12-03T19:00:00Z'; // 11am SF
+  const missing = (n, branch) => `review: PR #${n} (${branch}) merged this session with no recorded review (npm run ledger:review)`;
   it('reviewed by branch name, "#N" or "PR #N" = nothing open', () => {
     const merged = [pr(1, 'fix/1-a', AM), pr(2, 'fix/2-b', AM), pr(3, 'fix/3-c', AM)];
     expect(unreviewedMerges(merged, [{ Ref: 'fix/1-a' }, { Ref: '#2' }, { Ref: ' PR #3 ' }], TODAY)).toEqual([]);
   });
-  it('a PR merged today with no review = open, naming it and the fix', () => {
-    expect(unreviewedMerges([pr(7, 'feat/7-x', AM)], [{ Ref: 'feat/8-y' }, { Ref: '#70' }], TODAY)).toEqual([
-      'review: PR #7 (feat/7-x) merged today with no recorded review (npm run ledger:review)',
-    ]);
+  it('a PR merged this session with no review = open, naming it and the fix', () => {
+    expect(unreviewedMerges([pr(7, 'feat/7-x', AM)], [{ Ref: 'feat/8-y' }, { Ref: '#70' }], TODAY)).toEqual([missing(7, 'feat/7-x')]);
   });
-  it('merged in the SF evening (next day in UTC) still counts as today', () => {
-    expect(unreviewedMerges([pr(9, 'fix/9', '2026-12-04T03:00:00Z')], [], TODAY)).toHaveLength(1);
+  it('merged in the SF evening (next day in UTC) still counts as that day', () => {
+    expect(unreviewedMerges([pr(9, 'fix/9', '2026-12-04T03:00:00Z')], [], TODAY)).toEqual([missing(9, 'fix/9')]);
   });
-  it('merged another day = not checked', () => {
+  it('merged on a day outside the session = not checked', () => {
     expect(unreviewedMerges([pr(9, 'fix/9', '2026-12-02T19:00:00Z'), pr(10, 'fix/10', '2026-12-04T09:00:00Z')], [], TODAY)).toEqual([]);
+  });
+  it('a session past midnight checks merges on both days', () => {
+    expect(unreviewedMerges([pr(9, 'fix/9', AM), pr(10, 'fix/10', '2026-12-04T09:00:00Z')], [], ['2026-12-03', '2026-12-04'])).toEqual([missing(9, 'fix/9'), missing(10, 'fix/10')]);
   });
   it('Dependabot PRs are skipped, by author or by branch', () => {
     expect(unreviewedMerges([pr(5, 'deps/x', AM, 'app/dependabot'), pr(6, 'dependabot/npm_and_yarn/x', AM, 'someone')], [], TODAY)).toEqual([]);
   });
   it('a PR with no author is checked, not skipped', () => {
-    expect(unreviewedMerges([{ number: 4, headRefName: 'fix/4', mergedAt: AM }], [], TODAY)).toHaveLength(1);
+    expect(unreviewedMerges([{ number: 4, headRefName: 'fix/4', mergedAt: AM }], [], TODAY)).toEqual([missing(4, 'fix/4')]);
   });
 
-  const LEDGER = '# Ledger\n## Defects\n| Found | Ref | What | Caught by | Should have been caught by | Roster/pay | Open for |\n|---|---|---|---|---|---|---|\n| 12-03 | #1 | x | reviewer | test | no | before merge |\n## Reviews\n| Date | Ref | Verdict | Must | Should | Nit | Roster/pay |\n|---|---|---|---|---|---|---|\n| 12-03 | fix/1-a | approve | 0 | 0 | 0 | no |\n';
+  const LEDGER = '# Ledger\n## Defects\n| Found | Ref | What | Caught by | Should have been caught by | Roster/pay | Open for |\n|---|---|---|---|---|---|---|\n| 12-03 | #1 | x | reviewer | test | no | before merge |\n## Reviews\n| Date | Ref | Verdict | Must | Should | Nit | Roster/pay |\n|---|---|---|---|---|---|---|\n| 12-03 | fix/1-a | changes-requested | 1 | 0 | 0 | no |\n';
   const ok = (merged) => ({ code: 0, stdout: JSON.stringify(merged), out: '' });
-  it('reads the reviews from the real ledger format', () => {
-    expect(reviewOpen(ok([pr(1, 'fix/1-a', AM), pr(2, 'fix/2-b', AM)]), LEDGER, TODAY, parseLedger)).toEqual([
-      'review: PR #2 (fix/2-b) merged today with no recorded review (npm run ledger:review)',
-    ]);
+  it('reads the reviews from the real ledger format; any verdict counts', () => {
+    expect(reviewOpen(ok([pr(1, 'fix/1-a', AM), pr(2, 'fix/2-b', AM)]), LEDGER, TODAY, parseLedger)).toEqual([missing(2, 'fix/2-b')]);
   });
   it('gh failing = open with its first line, never read as "none merged"', () => {
-    expect(reviewOpen({ code: 1, stdout: '', out: '\n  gh: not logged in\nmore' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list today's merged PRs (gh: not logged in)"]);
-    expect(reviewOpen({ code: 4, stdout: '', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list today's merged PRs (exit 4)"]);
+    expect(reviewOpen({ code: 1, stdout: '', out: '\n  gh: not logged in\nmore' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list this session's merged PRs (gh: not logged in)"]);
+    expect(reviewOpen({ code: 4, stdout: '', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: couldn't list this session's merged PRs (exit 4)"]);
   });
   it('gh output that is not a JSON list = open', () => {
-    expect(reviewOpen({ code: 0, stdout: 'oops', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: today's merged PRs could not be read (gh output is not JSON)"]);
-    expect(reviewOpen({ code: 0, stdout: '{}', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: today's merged PRs could not be read (gh output is not a list)"]);
+    expect(reviewOpen({ code: 0, stdout: 'oops', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: this session's merged PRs could not be read (gh output is not JSON)"]);
+    expect(reviewOpen({ code: 0, stdout: '{}', out: '' }, LEDGER, TODAY, parseLedger)).toEqual(["review: this session's merged PRs could not be read (gh output is not a list)"]);
   });
-  it('no ledger, or a broken one, = no reviews, so a merge today is open', () => {
+  it('no ledger, or a broken one, = no reviews, so a merge this session is open', () => {
     const broken = () => { throw new Error('bad'); };
-    expect(reviewOpen(ok([pr(1, 'fix/1-a', AM)]), null, TODAY, parseLedger)).toHaveLength(1);
-    expect(reviewOpen(ok([pr(1, 'fix/1-a', AM)]), LEDGER, TODAY, broken)).toHaveLength(1);
+    expect(reviewOpen(ok([pr(1, 'fix/1-a', AM)]), null, TODAY, parseLedger)).toEqual([missing(1, 'fix/1-a')]);
+    expect(reviewOpen(ok([pr(1, 'fix/1-a', AM)]), LEDGER, TODAY, broken)).toEqual([missing(1, 'fix/1-a')]);
   });
-  it('nothing merged today = nothing open', () => {
+  it('nothing merged = nothing open', () => {
     expect(reviewOpen(ok([]), LEDGER, TODAY, parseLedger)).toEqual([]);
   });
 });

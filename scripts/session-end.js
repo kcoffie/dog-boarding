@@ -3,14 +3,14 @@
  * Session end (#409, REQ-664): `npm run session:end`, the last step of the `session-end` skill
  * (after the notes are committed and pushed). Reports open work in the repo and the private notes,
  * a ledger that doesn't parse, open PRs (listed, not counted) and how old the last daily check is.
- * Also (#414): the handoff's "Next session" is dated today and rewritten since session:start, and
- * every PR merged today has a recorded review. Exits 1 when anything is open. The rules are in src/lib/sessionRitual.js. Writes nothing.
+ * Also (#414): the handoff's "Next session" is dated the session's day and rewritten since
+ * session:start, and every PR merged this session has a recorded review. Exits 1 when anything is open. The rules are in src/lib/sessionRitual.js. Writes nothing.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
-import { gitState, repoOpenWork, endOpen, ageText, sfDate, handoffOpen, reviewOpen, startMarker } from '../src/lib/sessionRitual.js';
+import { gitState, repoOpenWork, endOpen, ageText, sessionDays, handoffOpen, reviewOpen, startMarker } from '../src/lib/sessionRitual.js';
 import { parseLedger } from '../src/lib/processMetrics.js';
 
 const NOTES = join(ROOT, 'notes');
@@ -26,17 +26,16 @@ const repos = [repoOpenWork('repo', repoRun)];
 if (existsSync(NOTES)) repos.push(repoOpenWork('notes', status(NOTES)));
 const open = endOpen(repos, ledger);
 
-// #414: the handoff was rewritten today, and every PR merged today was reviewed
-const today = sfDate(new Date());
+// #414: the handoff was rewritten this session, and every PR merged this session was reviewed
 const HANDOFF = join(NOTES, 'SESSION_HANDOFF.md');
 const MARKER = join(ROOT, 'out', 'session-start.json');
 const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : null);
 const marker = startMarker(read(MARKER));
 open.push(...marker.open);
-const handoff = read(HANDOFF);
-open.push(...(handoff == null ? ['handoff: notes/SESSION_HANDOFF.md not found'] : handoffOpen(handoff, today, marker.heading)));
-const merged = run('gh', ['pr', 'list', '--state', 'merged', '--search', `merged:>=${today}`, '--json', 'number,headRefName,mergedAt,author']);
-open.push(...reviewOpen(merged, read(privatePath('LEDGER.md', 'LEDGER.md')), today, parseLedger));
+const days = sessionDays(marker.at, new Date());
+open.push(...handoffOpen(read(HANDOFF), days, marker.heading));
+const merged = run('gh', ['pr', 'list', '--state', 'merged', '--limit', '100', '--search', `merged:>=${days[0]}`, '--json', 'number,headRefName,mergedAt,author']);
+open.push(...reviewOpen(merged, read(privatePath('LEDGER.md', 'LEDGER.md')), days, parseLedger));
 
 const prs = run('gh', ['pr', 'list', '--state', 'open', '--json', 'number,title,headRefName', '-q', '.[] | "#\\(.number) \\(.headRefName): \\(.title)"']);
 
@@ -53,6 +52,6 @@ if (open.length) {
   console.log('[session:end] still open:');
   for (const o of open) console.log(`  - ${o}`);
 } else {
-  console.log('[session:end] nothing uncommitted or unpushed; ledger valid; handoff rewritten today; every PR merged today reviewed');
+  console.log('[session:end] nothing uncommitted or unpushed; ledger valid; handoff rewritten; every PR merged this session reviewed');
 }
 process.exit(open.length ? 1 : 0);
