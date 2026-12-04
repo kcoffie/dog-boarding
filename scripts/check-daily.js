@@ -36,7 +36,7 @@ import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carry
 import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
-import { checkPlan, scheduledCarry, planUnreadable, parseOpenIssues } from '../src/lib/planCheck.js';
+import { checkPlan, scheduledCarry, planUnreadable, parseOpenIssues, openIssuesText } from '../src/lib/planCheck.js';
 import { pacificClock } from '../src/lib/rosterTrigger.js';
 
 const url = process.env.VITE_SUPABASE_URL;
@@ -50,8 +50,8 @@ const showAll = process.argv.includes('--all');
 const scheduled = process.argv.includes('--scheduled');
 const HISTORY = privatePath('checks/history.jsonl', 'check-daily-history.jsonl');
 const MUTATION_CACHE = join(dirname(HISTORY), 'mutation-runs.json');
-// The private sprint plan (#430). The scheduled run checks out only the notes it needs: when the
-// plan isn't there, the plan check is skipped (one info line)
+// The private sprint plan (#430). The scheduled run's checkout includes it (root files come with the
+// `checks` sparse checkout); without it (a public clone) the plan check is one info line
 const PLAN = join(ROOT, 'notes', 'SPRINT_PLAN.md');
 const PAGE = 1000; // Supabase's most rows per answer
 /** Finished Mutation runs looked at (each new one costs one log download, ~3 MB). */
@@ -147,9 +147,8 @@ function readPlan(now) {
     return planUnreadable(err.message);
   }
   try {
-    // The scheduled run reads the list a token-holding step wrote; a session asks gh itself
-    const file = process.env.OPEN_ISSUES_FILE;
-    const issues = parseOpenIssues(file ? readFileSync(file, 'utf8') : gh(['issue', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,title']));
+    const issues = parseOpenIssues(openIssuesText(process.env, (path) => readFileSync(path, 'utf8'),
+      () => gh(['issue', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,title'])));
     return checkPlan(md, issues, today);
   } catch (err) {
     return checkPlan(md, null, today, String(err.stderr || err.message).trim().split('\n')[0]);
@@ -162,7 +161,7 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
   const now = new Date();
   const previous = lastRun();
   const mutation = scheduled ? { results: [], metric: previous?.metrics?.mutation ?? null } : readMutation(now);
-  // A scheduled run without the plan carries the last session's plan results, so they still age (#430)
+  // A scheduled run without the plan (fallback) carries the last session's plan results, so they still age (#430)
   const planHere = existsSync(PLAN);
   const plan = planHere || !scheduled ? readPlan(now) : [];
   const fresh = [...evaluate(await snapshot(now, previous), now), ...mutation.results, ...plan];

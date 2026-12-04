@@ -145,3 +145,15 @@ export function parseOpenIssues(text) {
   }
   return list;
 }
+
+/**
+ * Where the open-issue list comes from (#430): the file `OPEN_ISSUES_FILE` names when it's set (the
+ * scheduled run: a separate step holding the token wrote it), else gh (a session, signed in).
+ * @param {Record<string, string|undefined>} env
+ * @param {(path: string) => string} readFile
+ * @param {() => string} ghList
+ * @returns {string}
+ */
+export function openIssuesText(env, readFile, ghList) {
+  return env.OPEN_ISSUES_FILE ? readFile(env.OPEN_ISSUES_FILE) : ghList();
+}

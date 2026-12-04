@@ -5,7 +5,7 @@
  * @requirements REQ-662
  */
 import { describe, it, expect } from 'vitest';
-import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween, scheduledCarry, planUnreadable, parseOpenIssues } from '../lib/planCheck.js';
+import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween, scheduledCarry, planUnreadable, parseOpenIssues, openIssuesText } from '../lib/planCheck.js';
 import { carryForward, ageResults } from '../lib/dailyCheck.js';
 
 const TODAY = '2026-12-04';
@@ -182,7 +182,19 @@ describe('plan: the open-issue list (#430)', () => {
       expect(() => parseOpenIssues(bad), bad).toThrow('the open-issue list is not a list of { number, title }');
     }
   });
-  it('text that is not JSON throws', () => {
-    expect(() => parseOpenIssues('gh: not logged in')).toThrow();
+  it('the workflow\'s failure line (gh failed, with its error) throws, so it is a warn', () => {
+    expect(() => parseOpenIssues('not a list: gh failed: HTTP 401: Bad credentials')).toThrow(SyntaxError);
+  });
+  it('the scheduled run reads OPEN_ISSUES_FILE and never calls gh', () => {
+    const calls = [];
+    const text = openIssuesText({ OPEN_ISSUES_FILE: '/tmp/x/open-issues.json' }, (p) => { calls.push(`read ${p}`); return '[]'; }, () => { calls.push('gh'); return 'gh'; });
+    expect([text, calls]).toEqual(['[]', ['read /tmp/x/open-issues.json']]);
+  });
+  it('a session (no OPEN_ISSUES_FILE, or an empty one) asks gh', () => {
+    for (const env of [{}, { OPEN_ISSUES_FILE: '' }]) {
+      const calls = [];
+      expect(openIssuesText(env, () => { calls.push('read'); return 'file'; }, () => { calls.push('gh'); return '[1]'; })).toBe('[1]');
+      expect(calls).toEqual(['gh']);
+    }
   });
 });
