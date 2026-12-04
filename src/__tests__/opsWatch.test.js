@@ -1,6 +1,6 @@
 /**
  * Ops watch: outcome checks that run outside GitHub. Expected values come from REQ-651.
- * @requirements REQ-651, REQ-657, REQ-658
+ * @requirements REQ-651, REQ-657, REQ-658, REQ-662
  *
  * Boundaries (Supabase, GitHub, the image endpoint, Kate's alert channel) are fakes passed to runOpsWatch.
  */
@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import {
   checkQueue,
   checkScheduleScan,
+  checkDailyCheck,
   checkSiteAccess,
   checkRoster,
   checkWorkflowRuns,
@@ -231,6 +232,51 @@ describe('scheduled workflows', () => {
   });
 });
 
+describe('REQ-662: the scheduled daily check still runs (#413)', () => {
+  // A normal day: the 17:37 UTC run the day before, seen by ops-watch at 17:00 UTC.
+  const row = (over = {}) => ({ last_ran_at: hoursAgo(23.5), status: 'success', error_msg: null, ...over });
+
+  it('a successful run 23.5 h ago (yesterday 17:37 UTC) is not a finding', () => {
+    expect(checkDailyCheck(row(), NOW)).toEqual([]);
+  });
+
+  it('a run GitHub started late, 29 h ago, is not a finding', () => {
+    expect(checkDailyCheck(row({ last_ran_at: hoursAgo(29) }), NOW)).toEqual([]);
+  });
+
+  it('a run exactly 30 h ago is not yet a finding', () => {
+    expect(checkDailyCheck(row({ last_ran_at: hoursAgo(30) }), NOW)).toEqual([]);
+  });
+
+  it('a last run 31 h ago is a finding', () => {
+    expect(checkDailyCheck(row({ last_ran_at: hoursAgo(31) }), NOW))
+      .toEqual(['Daily check: last scheduled run 31h ago (limit 30h)']);
+  });
+
+  it('a missed day (last run 47.5 h ago) is a finding', () => {
+    expect(checkDailyCheck(row({ last_ran_at: hoursAgo(47.5) }), NOW))
+      .toEqual(['Daily check: last scheduled run 48h ago (limit 30h)']);
+  });
+
+  it('no check-daily row at all is a finding', () => {
+    expect(checkDailyCheck(null, NOW)).toEqual(['Daily check has never recorded a scheduled run']);
+  });
+
+  it('a failed run names its error', () => {
+    expect(checkDailyCheck(row({ status: 'failure', error_msg: 'check:daily alert not delivered' }), NOW))
+      .toEqual(['Daily check failed: check:daily alert not delivered']);
+  });
+
+  it('a failed run with no error text still reports', () => {
+    expect(checkDailyCheck(row({ status: 'failure', error_msg: null }), NOW)).toEqual(['Daily check failed: no error recorded']);
+  });
+
+  it('a failed run that is also stale reports the age only', () => {
+    expect(checkDailyCheck(row({ last_ran_at: hoursAgo(31), status: 'failure', error_msg: 'boom' }), NOW))
+      .toEqual(['Daily check: last scheduled run 31h ago (limit 30h)']);
+  });
+});
+
 describe('roster image', () => {
   it('HTTP 200 with image/png is not a finding', () => {
     expect(checkImage({ status: 200, contentType: 'image/png' })).toEqual([]);
@@ -289,6 +335,7 @@ describe('runOpsWatch', () => {
       }),
       fetchImage: async () => ({ status: 200, contentType: 'image/png' }),
       loadFailedAlerts: async () => [],
+      loadDailyCheckHealth: async () => ({ last_ran_at: hoursAgo(23.5), status: 'success', error_msg: null }),
       sendAlert: async (text) => { sent.alert.push(text); return true; },
       sendEmail: async (text) => { sent.email.push(text); return true; },
       ...over,
@@ -310,6 +357,20 @@ describe('runOpsWatch', () => {
       'notify-830am-claim': { status: 'failure', result: { date: '2026-10-16', error: 'db down' } },
     }) }));
     expect(r.findings).toEqual(['The 8:30am roster failed on 2026-10-16: db down']);
+  });
+
+  it('REQ-662: a scheduled daily check that stopped goes out as a finding (#413)', async () => {
+    const d = deps({ loadDailyCheckHealth: async () => null });
+    const r = await runOpsWatch(d);
+    expect(r.findings).toEqual(['Daily check has never recorded a scheduled run']);
+    expect(d.sent.alert).toHaveLength(1);
+    expect(r.ok).toBe(true);
+  });
+
+  it('REQ-662: a daily-check row that cannot be read is a "couldn\'t check" finding', async () => {
+    const r = await runOpsWatch(deps({ loadDailyCheckHealth: async () => { throw new Error('timeout'); } }));
+    expect(r.findings).toEqual(["Couldn't check the daily check: timeout"]);
+    expect(r.ok).toBe(false);
   });
 
   it('a healthy day sends nothing and is ok', async () => {
@@ -453,6 +514,7 @@ describe('REQ-652: undelivered alerts', () => {
         'gmail-monitor.yml': hoursAgo(1), 'integration-check.yml': hoursAgo(9), 'cron-health-check.yml': hoursAgo(17),
         'notify-4am.yml': hoursAgo(6), 'keepalive.yml': hoursAgo(24),
       }),
+      loadDailyCheckHealth: async () => ({ last_ran_at: hoursAgo(23.5), status: 'success', error_msg: null }),
       fetchImage: async () => ({ status: 200, contentType: 'image/png' }),
       loadFailedAlerts: async () => [{ job_name: 'cron-health-check' }],
       sendAlert: async (t) => { sent.push(t); return true; },

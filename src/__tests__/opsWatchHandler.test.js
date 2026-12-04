@@ -1,6 +1,6 @@
 /**
  * /api/ops-watch handler: auth, dry run, cron_health, and the data it hands to the rules (REQ-651).
- * @requirements REQ-651, REQ-652, REQ-657, REQ-658, REQ-659, REQ-660
+ * @requirements REQ-651, REQ-652, REQ-657, REQ-658, REQ-659, REQ-660, REQ-662
  *
  * Boundaries faked: Supabase (a chainable fake returning queued results per table), fetch
  * (GitHub + the roster image), Kate's alert channel (alertAndLog), and the cron_health writer.
@@ -48,6 +48,7 @@ function healthy() {
       { cron_name: 'notify-830am-claim', status: 'success', result: { date: '2026-10-16' } },
     ], error: null },
   ];
+  results.cron_health_log = [{ data: [{ ran_at: ago(23.5), status: 'success', error_msg: null }], error: null }];
   results.message_log = [{ data: [{ wamid: 'w1', sent_at: ago(0.1) }], error: null }];
   results.message_delivery_status = [{ data: [{ wamid: 'w1' }], error: null }];
   results.site_access = [{ data: [{ blocked_at: null, blocked_reason: null }], error: null }];
@@ -142,9 +143,42 @@ describe('what the rules are given', () => {
   it('the schedule-scan rule reads the schedule row of cron_health, with status, result and error (#275)', async () => {
     await call(AUTH, { dryRun: '1' });
     const eqs = calls.filter(([t, m]) => t === 'cron_health' && m === 'eq').map(([, , ...a]) => a);
-    expect(eqs).toEqual([['cron_name', 'schedule']]);
+    expect(eqs[0]).toEqual(['cron_name', 'schedule']);
     const [cols] = calls.filter(([t, m]) => t === 'cron_health' && m === 'select').map(([, , c]) => c);
     expect(cols.split(',').map((c) => c.trim())).toEqual(expect.arrayContaining(['last_ran_at', 'status', 'result', 'error_msg']));
+  });
+
+  it('REQ-662: the daily-check rule reads the newest check-daily run from the run log, scheduled or unrecorded runs only (#413)', async () => {
+    await call(AUTH, { dryRun: '1' });
+    const log = calls.filter(([t]) => t === 'cron_health_log').map(([, m, ...a]) => [m, ...a]);
+    expect(log).toEqual(expect.arrayContaining([
+      ['eq', 'cron_name', 'check-daily'],
+      ['or', 'result->>event.is.null,result->>event.eq.schedule'],
+      ['order', 'ran_at', { ascending: false }],
+      ['limit', 1],
+    ]));
+    const [, cols] = log.find(([m]) => m === 'select');
+    expect(cols.split(',').map((c) => c.trim())).toEqual(expect.arrayContaining(['ran_at', 'status', 'error_msg']));
+    // The heartbeat row (written by manual runs too) is no longer read.
+    expect(calls.some(([t, m, k, v]) => t === 'cron_health' && m === 'eq' && k === 'cron_name' && v === 'check-daily')).toBe(false);
+  });
+
+  it('REQ-662: the run time comes from the log row (ran_at): a scheduled run 31 h ago is a finding (#413)', async () => {
+    results.cron_health_log[0] = { data: [{ ran_at: new Date(Date.now() - 31 * 3600e3).toISOString(), status: 'success', error_msg: null }], error: null };
+    const res = await call(AUTH, { dryRun: '1' });
+    expect(res.body.findings).toEqual(['Daily check: last scheduled run 31h ago (limit 30h)']);
+  });
+
+  it('REQ-662: a failed scheduled run in the log is reported with its error (#413)', async () => {
+    results.cron_health_log[0] = { data: [{ ran_at: new Date(Date.now() - 23.5 * 3600e3).toISOString(), status: 'failure', error_msg: 'check:daily alert not delivered' }], error: null };
+    const res = await call(AUTH, { dryRun: '1' });
+    expect(res.body.findings).toEqual(['Daily check failed: check:daily alert not delivered']);
+  });
+
+  it('REQ-662: no scheduled check-daily run in the log is a finding (#413)', async () => {
+    results.cron_health_log[0] = { data: [], error: null };
+    const res = await call(AUTH, { dryRun: '1' });
+    expect(res.body.findings).toEqual(['Daily check has never recorded a scheduled run']);
   });
 
   it('the roster query asks only for sent morning roster rows (4am, 7am, 8:30am), and null wamids are dropped', async () => {

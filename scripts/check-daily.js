@@ -18,8 +18,8 @@
  *
  * Scheduled runs (#413): `--scheduled` is the daily workflow in the private notes repo. It skips
  * the mutation check (its previous results are carried forward), sends one Telegram alert when a
- * new fail appears, and writes the cron_health 'check-daily' heartbeat (ops-watch reads it from
- * #413's follow-up PR).
+ * new fail appears, and writes the cron_health 'check-daily' heartbeat (with how the run was started),
+ * which ops-watch (Vercel) reports when its newest scheduled run is missing, older than 30 h, or failed.
  * Sessions never write the heartbeat, so a session run can't hide a dead schedule.
  * Exit codes (EXIT): 0 nothing failed, 1 something failed, 2 the check crashed. A scheduled run
  * that finished exits 0, or 1 when its alert wasn't delivered (exitCodeAfterAlert).
@@ -32,7 +32,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
-import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carryForward, scheduledAlert, finishRun, EXIT } from '../src/lib/dailyCheck.js';
+import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carryForward, scheduledAlert, finishRun, runEvent, EXIT } from '../src/lib/dailyCheck.js';
 import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
@@ -167,7 +167,7 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
 
 /** End the run as finishRun decides (the rules and their tests are in dailyCheck.js). */
 async function finish(run) {
-  const { exit, writeHeartbeat, beat } = finishRun(run);
+  const { exit, writeHeartbeat, beat } = finishRun({ ...run, event: runEvent(process.env) });
   if (writeHeartbeat) await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
   process.exit(exit);
 }

@@ -5,7 +5,7 @@
  * finding too: silence is never success. The I/O (Supabase, GitHub, the image endpoint, Kate's alert channel,
  * the email dispatch) is passed in, so the rules can be tested without it. Wiring: api/ops-watch.js.
  * Design: docs/specs/ops-watch-design-note.md.
- * @requirements REQ-651, REQ-652, REQ-657, REQ-659
+ * @requirements REQ-651, REQ-652, REQ-657, REQ-659, REQ-662
  */
 import { checkWindowRuns, morningWindowsDue } from './rosterTrigger.js';
 
@@ -121,6 +121,28 @@ export function checkScheduleScan(row, now) {
   return [];
 }
 
+const DAILY_CHECK_MAX_AGE_HOURS = 30;
+
+/**
+ * The scheduled daily check (#413, REQ-662) still runs. It runs from GitHub (the private notes repo),
+ * so a schedule GitHub stops would otherwise be silent: this rule watches its heartbeat from Vercel.
+ * 30 h: ops-watch runs between 17:00 and 17:59 UTC, so it normally sees a row up to ~24.5 h old
+ * (17:37 UTC the day before) or minutes old (today's). A run GitHub starts ~5 h late still passes;
+ * one missed day is a finding.
+ * A `success` row may still hold fails: the check alerts on those itself.
+ * @param {{ last_ran_at: string, status: string, error_msg: string|null }|null} row
+ *   the newest scheduled `check-daily` run in `cron_health_log` (manual runs don't count)
+ */
+export function checkDailyCheck(row, now) {
+  if (!row) return ['Daily check has never recorded a scheduled run'];
+  if (hoursSince(row.last_ran_at, now) > DAILY_CHECK_MAX_AGE_HOURS) {
+    const h = Math.round(hoursSince(row.last_ran_at, now));
+    return [`Daily check: last scheduled run ${h}h ago (limit ${DAILY_CHECK_MAX_AGE_HOURS}h)`];
+  }
+  if (row.status === 'failure') return [`Daily check failed: ${row.error_msg || 'no error recorded'}`];
+  return [];
+}
+
 /**
  * The booking-site breaker (#324, REQ-657): a finding every day it stays tripped. It alerted once
  * when it tripped; this keeps it from being forgotten.
@@ -162,6 +184,7 @@ export async function runOpsWatch(d) {
     ['the scheduled workflows', async () => checkWorkflowRuns(await d.loadLastSuccess(), now)],
     ['the roster image', async () => checkImage(await d.fetchImage())],
     ['the alert log', async () => checkFailedAlerts(await d.loadFailedAlerts())],
+    ['the daily check', async () => checkDailyCheck(await d.loadDailyCheckHealth(), now)],
   ];
   for (const [what, run] of checks) {
     try {
