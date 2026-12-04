@@ -34,7 +34,7 @@ Runs the schedule sync and drains the detail queue **before** the Playwright com
 - Calls `runDetailSync(supabase)` in a loop (max 20 iterations) until `action === 'idle'`, processing any newly queued (or previously queued) detail items
 - `resetStuck` is called once before the loop, not on every iteration (avoids 20 redundant DB queries)
 - **Non-fatal** — if Step 0 throws for any reason (session expired and no credentials configured, network error), the error is logged and the check continues to Step 1 with whatever is currently in the DB
-- Does NOT call `writeCronHealth` — health tracking is the Vercel cron handlers' responsibility. Step 0 is a "best effort" sync, not a scheduled cron run.
+- Step 0 itself writes no health row: it is a "best effort" sync, not a scheduled cron run. The check's own outcome is recorded at Step 5 (`cron_health` `integration-check`, #422).
 - Signal isolation is preserved: Steps 2–4 (Playwright, DB compare) are unchanged and import nothing from `src/lib/scraper/`. Step 0 runs before the independent check begins.
 
 **No login (#324):** Step 0 and Step 1 use the session `cron-auth` stored in `site_access` (`getSiteSession`); the check never logs in, so the `EXTERNAL_SITE_*` GitHub secrets are no longer used by it. With no usable session, Step 0 records `session_failed` and Step 1 reports "skipped". While the booking-site breaker is tripped, Step 0 does nothing and the check exits before the browser load, without a report (the breaker alerted, and ops-watch repeats it daily).
@@ -89,7 +89,11 @@ Sends to Kate through `sendAlert` (Telegram, REQ-652). If a report was needed an
   • Daytime missing from DB: Max — D/C FT (C63QgY4U)
   ```
 
-**Always exits 0.** The job's responsibility is to run and deliver the report. Data issues are content of the report — not a job failure. GH Actions will show ✅ green whether or not issues were found. A non-zero exit is only used if the job crashes (unhandled exception).
+**Exit code.** Data issues are content of the report, not a job failure: the run exits 0 when the report was delivered or not needed, 1 when it was needed and not delivered, or when the job crashes or Playwright fails.
+
+**Which runs report.** Run 1 (1am, `0 8 * * *`) and manual runs always send; runs 2 and 3 send only when there are issues (no news is good news). `buildReport` decides the text and whether it's needed.
+
+**Outcome row (#422).** After the report, every run that reached the compare writes `cron_health` `integration-check` (and a `cron_health_log` row): `success` when the report was delivered or not needed, `failure` (`Integration Check report not delivered`) otherwise, with `result` = `{ passed, issues, reported }`. A silent passing run 2 or 3 leaves only this row, and `check:daily` (REQ-662) counts it as the latest result. Early exits (no session, blocked or throttled site, Playwright error, startup crash) write no row; they report by message as before.
 
 ---
 
