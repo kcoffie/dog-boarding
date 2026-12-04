@@ -15,10 +15,13 @@ The routine that used to be pasted as a long prompt at the start of each session
 ## 2. One command
 From the repo root: `npm run session:start`. It pulls the notes and `main` (only when on `main`), runs the suite against the baseline the last handoff recorded (main's suite after the last merge; on a feature branch with new tests the count is higher, which passes), runs `check:daily`, `check:deploy` and `ledger:data`, and prints the handoff's current "▶ Next session" steps. It takes a few minutes; run it in the background and read its summary when it ends.
 
+Don't read `notes/archive/` (older handoff sections, moved by `handoff:archive`, #429) unless a question needs history the current handoff doesn't have.
+
 ## 3. Read the summary, dig only where it isn't pass
 - **Report any `fail` first**, above all a roster window or anything that can make a roster or pay wrong. Those are high priority with their own date (triage rule).
 - A `warn` that has aged to `fail` (48 h) is the aging working, not a new problem: say how old it is and what it is.
 - Dig only into lines that aren't `pass`. **Before digging, match each warning against the handoff's step 1 ("Checks"):** one it already explains is reported as known, with its age, not investigated again.
+- **`plan` lines (#430):** an issue outside the plan goes into the plan's Inbox (one line: what, roster/pay yes/no, suggested slot) for the owner to place; a due date within 2 days or past is raised with the owner first; a stale re-plan means re-plan with the owner before building.
 - Live requests (`booking_status` pending) are `check:daily`'s `request` info lines: `npm run check:daily -- --all | grep -a request`. None = nothing to read on the site this session.
 - Tests below the baseline or failing: stop and report before building anything.
 

@@ -9,14 +9,15 @@
 const NEXT = /^##\s+▶\s*Next session\b/;
 
 /**
- * The handoff's current "Next session" section: the first `## ▶ Next session` heading (a superseded
- * one is headed `## (superseded) ▶ …`, so it never matches), up to the next `## ` heading.
+ * The handoff's current "Next session" section: the first `## ▶ Next session` heading not marked
+ * `(superseded)` (at its start, as the skill writes it, or anywhere: the archive's rule, #429), up to
+ * the next `## ` heading.
  * @param {string} md  the handoff
  * @returns {{ heading: string, body: string } | null}
  */
 export function currentNextSession(md) {
   const lines = md.replace(/\r/g, '').split('\n');
-  const start = lines.findIndex((l) => NEXT.test(l));
+  const start = lines.findIndex((l) => NEXT.test(l) && !/\(superseded\)/i.test(l));
   if (start === -1) return null;
   let end = start + 1;
   // Stryker disable next-line EqualityOperator: one step past the end reads undefined, which no heading matches, and slice stops at the end anyway
@@ -246,4 +247,107 @@ export function startMarker(text) {
     const when = typeof at === 'string' ? at : null;
     return typeof h === 'string' && h ? { heading: h, at: when, open: [] } : { heading: null, at: when, open: ['handoff: out/session-start.json has no heading'] };
   } catch { return { heading: null, at: null, open: ['handoff: out/session-start.json is unreadable'] }; }
+}
+
+/** How many `## Session N` records the handoff keeps (#429); older ones move to the archive. */
+export const KEEP_SESSIONS = 3;
+
+// Headings are always "## " plus text, so each pattern is written once and matched on the heading line
+// Stryker disable next-line Regex: the ^ anchor is equivalent (only heading lines, which start with ##, are matched)
+const SESSION_N = /^##\s+Session\s+(\d+)/i;
+// Stryker disable next-line Regex: the ^ anchor is equivalent (only heading lines are matched)
+const OLDER_RECORD = /^##\s+(?:Previous|Earlier) sessions?\b/i;
+// "(superseded)" anywhere in the heading: the skill says only to mark the heading
+const SUPERSEDED = /\(superseded\)/i;
+// Stryker disable next-line Regex: only the year and month are used, so a shorter day match picks the same quarter
+const DATE = /\d{4}-\d{2}-\d{2}/;
+
+const headingOf = (section) => section.split('\n')[0];
+
+/**
+ * The handoff cut at its `## ` headings (outside code fences): the preamble (before the first
+ * one, all of it when there is none), then each section with its heading line and body, in file order.
+ * @param {string} md
+ * @returns {{ preamble: string, sections: string[] }}
+ */
+export function handoffSections(md) {
+  const lines = md.replace(/\r/g, '').split('\n');
+  // A "## " line inside a ``` code fence is text, not a heading
+  let fenced = false;
+  const starts = lines.flatMap((l, i) => {
+    if (/^\s*```/.test(l)) fenced = !fenced;
+    return !fenced && /^##\s/.test(l) ? [i] : [];
+  });
+  const sections = starts.map((s, k) => lines.slice(s, starts[k + 1] ?? lines.length).join('\n'));
+  return { preamble: lines.slice(0, starts[0]).join('\n'), sections };
+}
+
+/** A `## Session N` heading's number; any other heading = -1. */
+export function sessionNumber(heading) {
+  const m = heading.match(SESSION_N);
+  return m ? Number(m[1]) : -1;
+}
+
+/**
+ * The archive file (under notes/) a section goes to: the quarter of its first date (the heading's,
+ * when it has one, since it comes first), else of `today`.
+ */
+export function archiveFile(section, today) {
+  const date = (section.match(DATE) ?? [today])[0];
+  return `archive/handoff-${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}.md`;
+}
+
+/**
+ * What `handoff:archive` moves (#429): every superseded "Next session" block and every session
+ * record (`## Session N`, `## Previous/Earlier session(s)`) except the KEEP_SESSIONS
+ * highest-numbered `## Session N`. Everything else stays: the preamble, START HERE, the current
+ * Next session, reference sections.
+ * @param {string} md
+ * @param {string} today  'YYYY-MM-DD' (SF), the quarter for a section with no date
+ * @returns {{ kept: string, moved: Record<string, string[]> }}  moved: archive file → sections, file order
+ */
+export function splitHandoff(md, today) {
+  const { preamble, sections } = handoffSections(md);
+  const numberOf = (s) => sessionNumber(headingOf(s));
+  // Stryker disable next-line EqualityOperator: there is no session 0, so >= 0 and > 0 pick the same records
+  const keep = new Set(sections.map(numberOf).filter((n) => n >= 0).sort((a, b) => b - a).slice(0, KEEP_SESSIONS));
+  const kept = [];
+  const moved = {};
+  for (const s of sections) {
+    const heading = headingOf(s);
+    // Stryker disable next-line EqualityOperator: there is no session 0
+    const record = numberOf(s) >= 0 || OLDER_RECORD.test(heading);
+    if (!SUPERSEDED.test(heading) && !(record && !keep.has(numberOf(s)))) { kept.push(s); continue; }
+    (moved[archiveFile(s, today)] ??= []).push(s);
+  }
+  return { kept: [...(preamble ? [preamble] : []), ...kept].join('\n'), moved };
+}
+
+/**
+ * An archive file with newly moved sections on top (newest first, as in the handoff). A new file
+ * gets a title for its quarter.
+ * @param {string | null} existing
+ * @param {string} file  e.g. 'archive/handoff-2026-Q4.md'
+ * @param {string[]} sections
+ */
+export function addToArchive(existing, file, sections) {
+  const quarter = file.match(/handoff-(\d{4}-Q\d)/)[1];
+  const added = sections.map((s) => s.replace(/\n+$/, '')).join('\n\n');
+  if (existing == null) {
+    return `# Session handoff archive, ${quarter}\n\nOlder sections of \`SESSION_HANDOFF.md\`, moved by \`npm run handoff:archive\` (#429). Newest first.\n\n${added}\n`;
+  }
+  const { preamble, sections: old } = handoffSections(existing);
+  return [preamble.replace(/\n+$/, ''), '', added, ...(old.length ? ['', old.join('\n').replace(/\n+$/, '')] : [])].join('\n') + '\n';
+}
+
+/**
+ * session:end's archive check (#429): sections the handoff should no longer hold.
+ * @param {string | null} md
+ * @returns {string[]}  open items
+ */
+export function archiveOpen(md) {
+  if (md == null) return [];
+  // Stryker disable next-line StringLiteral: the date only names archive files, which a count doesn't use
+  const count = Object.values(splitHandoff(md, '2000-01-01').moved).flat().length;
+  return count ? [`handoff: ${count} old section(s) to archive: run \`npm run handoff:archive\`, then commit the notes`] : [];
 }

@@ -20,10 +20,12 @@ The routine that used to be pasted at the end of each session. The mechanical ch
   - Mark the previous "▶ Next session" heading `(superseded)`.
   - Write a new `## ▶ Next session (written end of session N, date ~time PT)` section: state (main's commit, the suite baseline as "N passed / M skipped" — **main's** suite after the last merge, not a feature branch's — open PRs), then numbered steps in priority order, each with what "done" means and anything to re-check by date.
   - Add a short `## Session N` record of what happened.
+  - Run `npm run handoff:archive` (#429): it moves superseded plans and all but the last 3 session records to `notes/archive/`, so the next session reads less.
+- **Plan check (#430):** `check:daily`'s `plan` lines must be clean or explained: every new issue is in the plan's Inbox (or placed), dates are current, and "Last re-plan" is updated when you re-planned. **After the plan is final, re-run `npm run check:daily`** and commit its history with the notes: the scheduled run carries the last plan results forward, so a stale warning would age into a false alert.
 - Commit and push the notes. The handoff, the check history and the ledger go together.
 
 ## 3. Memory
-Update the project memories that changed (state, decisions, new feedback). Don't duplicate what the handoff or repo already records.
+Update the project memories that changed (state, decisions, new feedback). **Memories hold lasting facts and decisions, not logs:** rewrite the fact in place ("no first sign-in as of <date>"), never append a per-session entry; history belongs in the handoff and its archive. Don't duplicate what the handoff or repo already records.
 
 ## 4. Last: confirm nothing is left behind
 Run `npm run session:end` **after** the notes are pushed. It lists uncommitted or unpushed work in the repo and the notes, a ledger that doesn't parse, a handoff whose "▶ Next session" isn't dated the session's day or wasn't rewritten since `session:start`, and any PR merged this session with no recorded review (it writes nothing). Fix anything it lists and run it again until it exits 0, or tell the owner what stays open and why. Open PRs are listed for the handoff, not counted.
