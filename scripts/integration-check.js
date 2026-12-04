@@ -39,6 +39,7 @@
 import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 import { alertAndLog, exitCodeAfterAlert } from '../src/lib/alertKate.js';
+import { writeCronHealth } from '../api/_cronHealth.js';
 import { runScheduleSync, drainDetailQueue, DRAIN_STOP_ACTIONS } from '../src/lib/scraper/syncRunner.js';
 import { resetStuck } from '../src/lib/scraper/syncQueue.js';
 import { getSiteSession, tripBreaker, throttleReason } from '../src/lib/scraper/siteAccess.js';
@@ -441,6 +442,55 @@ export async function sendReport(supabase, message, needed) {
   return exitCodeAfterAlert(await sendAlertMessage(message, supabase));
 }
 
+/**
+ * The compare's report (Step 5): its text, the issue count, and whether it must be sent. A passing
+ * run 2 or 3 needs no report (no news is good news); run 1, a manual run, or any issue does (#422:
+ * main records the run with these values).
+ * @param {{ today: string, boardingPassed: boolean, boardingIssues: string[], daytimePassed: boolean,
+ *   daytimeIssues: string[], boardingCount: number, domCount: number, dbCount: number, alwaysSend: boolean }} c
+ * @returns {{ message: string, passed: boolean, issues: number, needed: boolean }}
+ */
+export function buildReport({ today, boardingPassed, boardingIssues, daytimePassed, daytimeIssues, boardingCount, domCount, dbCount, alwaysSend }) {
+  const passed = boardingPassed && daytimePassed;
+  let message;
+  if (passed) {
+    message = [
+      `✅ Integration check passed (${today})`,
+      `Boarding: ${boardingCount} in DB — all match schedule`,
+      `Daytime today: ${domCount} on schedule, ${dbCount} in DB — all good`,
+    ].join('\n');
+  } else {
+    const lines = [`⚠️ Integration check found issues (${today})`];
+    if (boardingIssues.length > 0) {
+      lines.push('Boarding:', ...boardingIssues.map(i => `• ${i}`));
+    }
+    if (daytimeIssues.length > 0) {
+      lines.push('Daytime:', ...daytimeIssues.map(i => `• ${i}`));
+    }
+    message = lines.join('\n');
+  }
+  return { message, passed, issues: boardingIssues.length + daytimeIssues.length, needed: alwaysSend || !passed };
+}
+
+/**
+ * Send the compare's report when needed, then record the run's outcome in cron_health
+ * 'integration-check' (#422), so `check:daily` sees a passing run 2 or 3 that sent nothing.
+ * success = the report wasn't needed or was delivered; failure = needed and not delivered.
+ * result: { passed, issues, reported } (reported = a report was needed).
+ *
+ * @param {import('@supabase/supabase-js').SupabaseClient} supabase
+ * @param {string} message
+ * @param {{ passed: boolean, issues: number, needed: boolean }} run
+ * @returns {Promise<0|1>} the run's exit code (as sendReport)
+ */
+export async function reportAndRecord(supabase, message, { passed, issues, needed }) {
+  const code = await sendReport(supabase, message, needed);
+  const status = code === 0 ? 'success' : 'failure';
+  const error = code === 0 ? null : 'Integration Check report not delivered';
+  await writeCronHealth(supabase, 'integration-check', status, { passed, issues, reported: needed }, error);
+  return code;
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -546,32 +596,15 @@ async function main() {
   // Step 4: Compare
   const { passed: boardingPassed, issues: boardingIssues } = compareResults(boardingAppointments, dbBoardings);
   const { passed: daytimePassed, issues: daytimeIssues, domCount, dbCount } = compareDaytimeResults(daytimeAppointments, dbDaytime);
-  const passed = boardingPassed && daytimePassed;
-  const allIssues = [...boardingIssues, ...daytimeIssues];
 
   // Step 5: Report
-  const bn = dbBoardings.length;
-  let message;
-  if (passed) {
-    message = [
-      `✅ Integration check passed (${today})`,
-      `Boarding: ${bn} in DB — all match schedule`,
-      `Daytime today: ${domCount} on schedule, ${dbCount} in DB — all good`,
-    ].join('\n');
-  } else {
-    const lines = [`⚠️ Integration check found issues (${today})`];
-    if (boardingIssues.length > 0) {
-      lines.push('Boarding:', ...boardingIssues.map(i => `• ${i}`));
-    }
-    if (daytimeIssues.length > 0) {
-      lines.push('Daytime:', ...daytimeIssues.map(i => `• ${i}`));
-    }
-    message = lines.join('\n');
-  }
+  const { message, passed, issues, needed } = buildReport({
+    today, boardingPassed, boardingIssues, daytimePassed, daytimeIssues, boardingCount: dbBoardings.length, domCount, dbCount, alwaysSend,
+  });
 
   console.log('[IntegCheck] === Final report ===\n%s', message);
-  const code = await sendReport(supabase, message, alwaysSend || !passed);
-  console.log('[IntegCheck] === Done === (%d issue(s), exit %d)', allIssues.length, code);
+  const code = await reportAndRecord(supabase, message, { passed, issues, needed });
+  console.log('[IntegCheck] === Done === (%d issue(s), exit %d)', issues, code);
   process.exit(code);
 }
 

@@ -210,6 +210,8 @@ The check runs 3×/day and compares DB boardings against the live schedule page.
 **To trigger the integration check on-demand:**
 GitHub Actions → `integration-check` → Run workflow.
 
+**Did it run?** Runs 2 and 3 of the day send nothing when they pass. Every run that reaches the compare writes `cron_health` `integration-check` (`result`: `passed`, `issues`, `reported`; #422), and `check:daily` counts a passing row as the latest result. A `failure` row means a report was needed and not delivered.
+
 ---
 
 ### "The Gmail monitor is sending alerts for old/irrelevant emails"

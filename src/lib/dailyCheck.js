@@ -159,11 +159,22 @@ export function bulletLines(content) {
 /**
  * The latest Integration Check: none within NIGHTLY_MAX_AGE_MS = fail; passed = pass; otherwise
  * one warn per issue line (keyed by the line, so the same issue ages).
+ * A run that passes on run 2 or 3 sends no message, so its cron_health row (`beat`, #422) counts
+ * too: a passing row within the window and newer than the last message = pass. Any other row
+ * leaves the message to decide (an issue or failure always sends one).
+ * @param {Array<{job_name: string, sent_at: string, content: string}>} messages
+ * @param {Date} now
+ * @param {{ last_ran_at: string, status: string, result: object | null } | undefined} [beat]  cron_health 'integration-check'
  */
-export function checkIntegration(messages, now) {
+export function checkIntegration(messages, now, beat) {
   const runs = messages.filter((m) => m.job_name === 'integration-check').sort((a, b) => a.sent_at.localeCompare(b.sent_at));
   const last = runs.at(-1);
-  if (!last || now.getTime() - new Date(last.sent_at).getTime() > NIGHTLY_MAX_AGE_MS) {
+  const fresh = (iso) => now.getTime() - new Date(iso).getTime() <= NIGHTLY_MAX_AGE_MS;
+  if (beat?.status === 'success' && beat.result?.passed === true && fresh(beat.last_ran_at)
+    && (!last || new Date(beat.last_ran_at) > new Date(last.sent_at))) {
+    return [result('integration', 'latest', 'pass', `Passed at ${sfTime(beat.last_ran_at)}`)];
+  }
+  if (!last || !fresh(last.sent_at)) {
     return [result('integration', 'ran', 'fail', 'No Integration Check result in the last 26 h')];
   }
   if (String(last.content).startsWith('✅')) return [result('integration', 'latest', 'pass', `Passed at ${sfTime(last.sent_at)}`)];
@@ -304,7 +315,7 @@ export function evaluate(s, now) {
     ...checkScheduleRun(s.cronRows.schedule),
     ...checkSiteAccess(s.siteAccess, now),
     ...checkQueue(s.queue),
-    ...checkIntegration(s.messages, now),
+    ...checkIntegration(s.messages, now, s.cronRows['integration-check']),
     ...checkReconcile(s.messages),
     ...checkAlerts(s.messages),
     ...checkOverlaps(s.boardings),
