@@ -39,6 +39,7 @@
 import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 import { alertAndLog, exitCodeAfterAlert } from '../src/lib/alertKate.js';
+import { writeCronHealth } from '../api/_cronHealth.js';
 import { runScheduleSync, drainDetailQueue, DRAIN_STOP_ACTIONS } from '../src/lib/scraper/syncRunner.js';
 import { resetStuck } from '../src/lib/scraper/syncQueue.js';
 import { getSiteSession, tripBreaker, throttleReason } from '../src/lib/scraper/siteAccess.js';
@@ -441,6 +442,25 @@ export async function sendReport(supabase, message, needed) {
   return exitCodeAfterAlert(await sendAlertMessage(message, supabase));
 }
 
+/**
+ * Send the compare's report when needed, then record the run's outcome in cron_health
+ * 'integration-check' (#422), so `check:daily` sees a passing run 2 or 3 that sent nothing.
+ * success = the report wasn't needed or was delivered; failure = needed and not delivered.
+ * result: { passed, issues, reported } (reported = a report was needed).
+ *
+ * @param {import('@supabase/supabase-js').SupabaseClient} supabase
+ * @param {string} message
+ * @param {{ passed: boolean, issues: number, needed: boolean }} run
+ * @returns {Promise<0|1>} the run's exit code (as sendReport)
+ */
+export async function reportAndRecord(supabase, message, { passed, issues, needed }) {
+  const code = await sendReport(supabase, message, needed);
+  const status = code === 0 ? 'success' : 'failure';
+  const error = code === 0 ? null : 'Integration Check report not delivered';
+  await writeCronHealth(supabase, 'integration-check', status, { passed, issues, reported: needed }, error);
+  return code;
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -570,7 +590,7 @@ async function main() {
   }
 
   console.log('[IntegCheck] === Final report ===\n%s', message);
-  const code = await sendReport(supabase, message, alwaysSend || !passed);
+  const code = await reportAndRecord(supabase, message, { passed, issues: allIssues.length, needed: alwaysSend || !passed });
   console.log('[IntegCheck] === Done === (%d issue(s), exit %d)', allIssues.length, code);
   process.exit(code);
 }
