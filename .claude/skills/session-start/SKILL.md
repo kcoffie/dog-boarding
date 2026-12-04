@@ -18,7 +18,8 @@ From the repo root: `npm run session:start`. It pulls the notes and `main` (only
 ## 3. Read the summary, dig only where it isn't pass
 - **Report any `fail` first**, above all a roster window or anything that can make a roster or pay wrong. Those are high priority with their own date (triage rule).
 - A `warn` that has aged to `fail` (48 h) is the aging working, not a new problem: say how old it is and what it is.
-- Dig only into lines that aren't `pass`. Use the handoff's notes on known warnings before querying anything.
+- Dig only into lines that aren't `pass`. **Before digging, match each warning against the handoff's step 1 ("Checks"):** one it already explains is reported as known, with its age, not investigated again.
+- Live requests (`booking_status` pending) are `check:daily`'s `request` info lines: `npm run check:daily -- --all | grep -a request`. None = nothing to read on the site this session.
 - Tests below the baseline or failing: stop and report before building anything.
 
 ## 4. The handoff's steps

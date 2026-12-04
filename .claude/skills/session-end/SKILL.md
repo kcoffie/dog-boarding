@@ -26,7 +26,7 @@ The routine that used to be pasted at the end of each session. The mechanical ch
 Update the project memories that changed (state, decisions, new feedback). Don't duplicate what the handoff or repo already records.
 
 ## 4. Last: confirm nothing is left behind
-Run `npm run session:end` **after** the notes are pushed. It lists uncommitted or unpushed work in the repo and the notes, and a ledger that doesn't parse (it writes nothing). Fix anything it lists and run it again until it exits 0, or tell the owner what stays open and why. Open PRs are listed for the handoff, not counted.
+Run `npm run session:end` **after** the notes are pushed. It lists uncommitted or unpushed work in the repo and the notes, a ledger that doesn't parse, a handoff whose "▶ Next session" isn't dated the session's day or wasn't rewritten since `session:start`, and any PR merged this session with no recorded review (it writes nothing). Fix anything it lists and run it again until it exits 0, or tell the owner what stays open and why. Open PRs are listed for the handoff, not counted.
 
 ## 5. The next prompt
 Give the owner the prompt for the next session. With this skill in place it is short: `/session-start` plus anything the handoff can't know (for example "planning session" or a date to watch). Say in one line what the next session will start with.
