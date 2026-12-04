@@ -129,3 +129,19 @@ export function scheduledCarry(planHere) {
 export function planUnreadable(message) {
   return [result('read', 'warn', `The sprint plan could not be read: ${message}`)];
 }
+
+/**
+ * The open-issue list as `gh issue list --json number,title` prints it (#430). The scheduled run
+ * gets it from a file a separate workflow step wrote (`OPEN_ISSUES_FILE`), so the GitHub token
+ * never reaches the app's code. Anything but a list of { number, title } throws: never read as
+ * "no open issues".
+ * @param {string} text
+ * @returns {Array<{ number: number, title: string }>}
+ */
+export function parseOpenIssues(text) {
+  const list = JSON.parse(text);
+  if (!Array.isArray(list) || !list.every((i) => Number.isInteger(i?.number) && typeof i.title === 'string')) {
+    throw new Error('the open-issue list is not a list of { number, title }');
+  }
+  return list;
+}

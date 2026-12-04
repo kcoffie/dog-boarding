@@ -36,7 +36,7 @@ import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carry
 import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
-import { checkPlan, scheduledCarry, planUnreadable } from '../src/lib/planCheck.js';
+import { checkPlan, scheduledCarry, planUnreadable, parseOpenIssues } from '../src/lib/planCheck.js';
 import { pacificClock } from '../src/lib/rosterTrigger.js';
 
 const url = process.env.VITE_SUPABASE_URL;
@@ -147,7 +147,9 @@ function readPlan(now) {
     return planUnreadable(err.message);
   }
   try {
-    const issues = JSON.parse(gh(['issue', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,title']));
+    // The scheduled run reads the list a token-holding step wrote; a session asks gh itself
+    const file = process.env.OPEN_ISSUES_FILE;
+    const issues = parseOpenIssues(file ? readFileSync(file, 'utf8') : gh(['issue', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,title']));
     return checkPlan(md, issues, today);
   } catch (err) {
     return checkPlan(md, null, today, String(err.stderr || err.message).trim().split('\n')[0]);

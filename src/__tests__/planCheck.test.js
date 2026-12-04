@@ -5,7 +5,7 @@
  * @requirements REQ-662
  */
 import { describe, it, expect } from 'vitest';
-import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween, scheduledCarry, planUnreadable } from '../lib/planCheck.js';
+import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween, scheduledCarry, planUnreadable, parseOpenIssues } from '../lib/planCheck.js';
 import { carryForward, ageResults } from '../lib/dailyCheck.js';
 
 const TODAY = '2026-12-04';
@@ -167,5 +167,22 @@ describe('plan: scheduled runs and aging (#430)', () => {
   });
   it('a plan file that can\'t be read is one warn', () => {
     expect(planUnreadable('EACCES')).toEqual([{ id: 'plan', key: 'read', status: 'warn', detail: 'The sprint plan could not be read: EACCES' }]);
+  });
+});
+
+describe('plan: the open-issue list (#430)', () => {
+  it('reads gh\'s JSON list of number and title', () => {
+    expect(parseOpenIssues('[{"number":312,"title":"Rates"},{"number":430,"title":"Plan"}]')).toEqual([{ number: 312, title: 'Rates' }, { number: 430, title: 'Plan' }]);
+  });
+  it('an empty list is no open issues', () => {
+    expect(parseOpenIssues('[]')).toEqual([]);
+  });
+  it('anything but a list of { number, title } throws, never "no open issues"', () => {
+    for (const bad of ['{"message":"Bad credentials"}', '[{"number":"312","title":"x"}]', '[{"number":1.5,"title":"x"}]', '[{"number":3}]', '[null]', '"x"']) {
+      expect(() => parseOpenIssues(bad), bad).toThrow('the open-issue list is not a list of { number, title }');
+    }
+  });
+  it('text that is not JSON throws', () => {
+    expect(() => parseOpenIssues('gh: not logged in')).toThrow();
   });
 });
