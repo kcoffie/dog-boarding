@@ -111,3 +111,17 @@ describe('REQ-610: satori stays pinned to a patched release that runs on Vercel 
     expect(['0.33.4', '0.35.0', '^0.33.5', '~0.34.1', '0.26.0', '0.3.5'].filter((v) => ALLOWED.test(v))).toEqual([]);
   });
 });
+
+describe('REQ-610: Vercel bundles harfbuzz\'s wasm with each image function (#416)', () => {
+  // satori 0.33+ loads harfbuzzjs's hb.wasm from a path built at run time, which Vercel's bundler
+  // can't follow; without includeFiles both functions crash at load (preview 12-04, as in #246).
+  const vercel = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'));
+
+  it.each(['api/roster-image.js', 'api/intraday-image.js'])('%s includes node_modules/harfbuzzjs/hb.wasm', (fn) => {
+    expect(vercel.functions[fn]?.includeFiles).toBe('node_modules/harfbuzzjs/hb.wasm');
+  });
+
+  it('the file it names exists in the installed package', () => {
+    expect(readFileSync(new URL('../../node_modules/harfbuzzjs/hb.wasm', import.meta.url)).length).toBeGreaterThan(0);
+  });
+});
