@@ -20,7 +20,8 @@
  * the mutation check (its previous results are carried forward), sends one Telegram alert when a
  * new fail appears, and writes the cron_health 'check-daily' heartbeat that ops-watch reads.
  * Sessions never write the heartbeat, so a session run can't hide a dead schedule.
- * Exit codes (EXIT): 0 nothing failed, 1 something failed, 2 the check crashed.
+ * Exit codes (EXIT): 0 nothing failed, 1 something failed, 2 the check crashed. A scheduled run
+ * that finished exits 0, or 1 when its alert wasn't delivered (exitCodeAfterAlert).
  *
  * Env (from .env.local or the workflow): VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY; scheduled
  * runs also TELEGRAM_BOT_TOKEN, TELEGRAM_ALERT_CHAT_ID.
@@ -31,7 +32,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
 import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, EXIT, latestEntry, carryForward, scheduledAlert, heartbeat } from '../src/lib/dailyCheck.js';
-import { alertAndLog } from '../src/lib/alertKate.js';
+import { alertAndLog, exitCodeAfterAlert } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
 
@@ -155,6 +156,9 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
     console.log(`[check-daily] alert: ${text ? (alerted ? 'delivered' : 'NOT delivered') : 'no new fail'}`);
     const beat = heartbeat({ counts, alerted });
     await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
+    // The workflow goes red (GitHub emails Kate) only when the alert wasn't delivered: an open fail
+    // already alerted once, and a red run every day would repeat it (Kate, 2026-12-03)
+    process.exit(exitCodeAfterAlert(alerted));
   }
   process.exit(exitCode);
 })().catch(async (err) => {
