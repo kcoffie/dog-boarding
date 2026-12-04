@@ -53,6 +53,10 @@ const rowCells = (name) =>
     .find((r) => r.textContent.includes(name) && r.closest('table').querySelector('thead').textContent.includes('Arrival'))
     .querySelectorAll('td')].map((td) => td.textContent);
 
+
+// A bar's border-radius with every bare 0 written as 0px: jsdom 30 serializes '4px 0 0 4px',
+// jsdom 31 '4px 0px 0px 4px' (#417). Same corners either way.
+const barRadius = (bar) => bar.style.borderRadius.split(' ').map((v) => (v === '0' ? '0px' : v)).join(' ');
 describe('REQ-065: the Dogs page shows booking times as the site does', () => {
   // 9:30am Pacific on Thu 10-29 (PDT, UTC−7)
   const NOW = '2026-10-29T16:30:00Z';
@@ -186,7 +190,7 @@ describe('REQ-065: the Calendar places bookings on their site dates', () => {
   });
   // A grid day's cell, and its bars (one per booking, in the cell's bar list)
   const gridCell = (day) => dayCell(day).closest('.cursor-pointer');
-  const barRadii = (day) => [...gridCell(day).querySelectorAll('.space-y-0\\.5 > div')].map((bar) => bar.style.borderRadius).sort();
+  const barRadii = (day) => [...gridCell(day).querySelectorAll('.space-y-0\\.5 > div')].map(barRadius).sort();
 
   eachZone('the grid names a stay on its arrival day only: Aspen on Oct 29, Juniper on Oct 30', () => {
     render(<CalendarPage />);
@@ -198,7 +202,7 @@ describe('REQ-065: the Calendar places bookings on their site dates', () => {
 
   eachZone("Oct 29's bars: Aspen's starts, Hazel's runs through, Gum's ends", () => {
     render(<CalendarPage />);
-    expect(barRadii('29')).toEqual(['0 4px 4px 0', '0px', '4px 0 0 4px']);
+    expect(barRadii('29')).toEqual(['0px', '0px 4px 4px 0px', '4px 0px 0px 4px']);
   });
 
   eachZone("the grid marks Oct 27, San Francisco's today, and not Oct 29", () => {
@@ -214,7 +218,7 @@ describe('REQ-065: the Calendar grid across a month edge and at 9pm', () => {
   const boardings = [stay('b1', 'd1', '2026-10-31T10:00:00Z', '2026-11-02T11:00:00Z', 'AM', 'AM')];
   const dayCell = (day) => screen.getAllByText(day).find((el) => el.closest('.cursor-pointer'));
   const gridCell = (day) => dayCell(day).closest('.cursor-pointer');
-  const barRadii = (day) => [...gridCell(day).querySelectorAll('.space-y-0\\.5 > div')].map((bar) => bar.style.borderRadius);
+  const barRadii = (day) => [...gridCell(day).querySelectorAll('.space-y-0\\.5 > div')].map(barRadius);
 
   beforeEach(() => useData.mockReturnValue(data(dogs, boardings)));
 
@@ -222,10 +226,10 @@ describe('REQ-065: the Calendar grid across a month edge and at 9pm', () => {
     atClock('2026-10-27T18:00:00Z');
     render(<CalendarPage />);
     expect(barRadii('30')).toEqual([]);
-    expect(barRadii('31')).toEqual(['4px 0 0 4px']);
+    expect(barRadii('31')).toEqual(['4px 0px 0px 4px']);
     fireEvent.click(screen.getByRole('button', { name: 'Today' }).nextElementSibling);
     expect(barRadii('1')).toEqual(['0px']);
-    expect(barRadii('2')).toEqual(['0 4px 4px 0']);
+    expect(barRadii('2')).toEqual(['0px 4px 4px 0px']);
     expect(barRadii('3')).toEqual([]);
   });
 
