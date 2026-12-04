@@ -10,8 +10,10 @@ import { describe, it, expect } from 'vitest';
 import {
   rosterWindowsDue, checkRosters, checkNightly, checkScheduleRun, checkSiteAccess, checkQueue,
   checkIntegration, checkReconcile, checkAlerts, checkOverlaps, checkRates, checkRequests,
-  checkChanges, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday,
+  checkChanges, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday, payRate,
 } from '../lib/dailyCheck.js';
+import { nightRate as payNightRate } from '../utils/calculations.js';
+import { nightRate as sharedNightRate } from '../utils/nightRate.js';
 
 const at = (iso) => new Date(iso);
 const WED_NOON = at('2026-12-02T20:00:00Z'); // Wed 12:00 PT
@@ -178,6 +180,96 @@ describe('integration check', () => {
   });
   it('a failed check with no issue lines is one warn', () => {
     expect(checkIntegration([msg('integration-check', '2026-12-02T19:00:00Z', '⚠️ broke')], now).map((x) => x.status)).toEqual(['warn']);
+  });
+});
+
+describe('rates: the check uses pay\'s rule (#312)', () => {
+  const upcoming = (extra) => boarding('A1', 'd1', '2026-12-10', '2026-12-12', extra);
+  it('a booking price of 0 fails even when the dog has a rate, because pay counts $0', () => {
+    expect(checkRates([upcoming({ night_rate: 0, dog_night_rate: 55 })], WED_NOON)).toEqual(
+      [{ id: 'rate', key: 'A1', status: 'fail', detail: "A1 has a night rate of 0 on the booking: pay counts $0 (the dog's rate is not used)" }]);
+  });
+  it('no booking price and a dog rate passes: pay uses the dog\'s rate', () => {
+    expect(checkRates([upcoming({ night_rate: null, dog_night_rate: 55 })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('a booking price of 0 and no dog rate is "no night rate"', () => {
+    expect(checkRates([upcoming({ night_rate: 0, dog_night_rate: 0 })], WED_NOON)[0].detail).toBe('A1 has no night rate');
+  });
+  it('no booking price and a dog rate of 0 is "no night rate"', () => {
+    expect(checkRates([upcoming({ night_rate: null, dog_night_rate: 0 })], WED_NOON)[0].detail).toBe('A1 has no night rate');
+  });
+  it('a booking price wins over a dog rate of 0', () => {
+    expect(checkRates([upcoming({ night_rate: 45, dog_night_rate: 0 })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('a numeric rate read back as text counts the same', () => {
+    expect(checkRates([upcoming({ night_rate: '0.00', dog_night_rate: '55.00' })], WED_NOON)[0].status).toBe('fail');
+    expect(checkRates([upcoming({ night_rate: '60.00', dog_night_rate: null })], WED_NOON)[0].status).toBe('pass');
+  });
+  it('payRate: the booking price, else the dog rate, else 0', () => {
+    expect(payRate({ night_rate: 70, dog_night_rate: 55 })).toBe(70);
+    expect(payRate({ night_rate: 0, dog_night_rate: 55 })).toBe(0);
+    expect(payRate({ night_rate: null, dog_night_rate: 55 })).toBe(55);
+    expect(payRate({ night_rate: undefined, dog_night_rate: 55 })).toBe(55);
+  });
+  it('pay and the check share one nightRate function, so the rule can\'t drift', () => {
+    expect(payNightRate).toBe(sharedNightRate);
+  });
+});
+
+describe('integration check: runs that send no message (#422)', () => {
+  // cron_health 'integration-check', written after the run's report (if any)
+  const beat = (last_ran_at, passed, status = 'success') => ({ last_ran_at, status, result: { passed, issues: passed ? 0 : 1, reported: !passed } });
+  it('a passing run that sent nothing counts as a pass', () => {
+    expect(checkIntegration([], WED_NOON, beat('2026-12-02T16:30:00Z', true))).toEqual(
+      [{ id: 'integration', key: 'latest', status: 'pass', detail: 'Passed at 12/02, 08:30' }]);
+  });
+  it('a silent pass after a stale message still counts as a pass', () => {
+    const m = [msg('integration-check', '2026-12-01T08:00:00Z', '⚠️ issues\n• old')];
+    expect(checkIntegration(m, WED_NOON, beat('2026-12-02T16:30:00Z', true))[0].status).toBe('pass');
+  });
+  it('a silent pass newer than an issues report: the latest run passed', () => {
+    const m = [msg('integration-check', '2026-12-02T08:00:00Z', '⚠️ issues\n• Unknown dog name in DB: B2')];
+    expect(checkIntegration(m, WED_NOON, beat('2026-12-02T16:30:00Z', true))).toEqual(
+      [{ id: 'integration', key: 'latest', status: 'pass', detail: 'Passed at 12/02, 08:30' }]);
+  });
+  it('an issues report newer than a passing run: the issues stand', () => {
+    const m = [msg('integration-check', '2026-12-02T19:00:00Z', '⚠️ issues\n• Unknown dog name in DB: B2')];
+    expect(checkIntegration(m, WED_NOON, beat('2026-12-02T16:30:00Z', true))).toEqual(
+      [{ id: 'integration', key: 'Unknown dog name in DB: B2', status: 'warn', detail: 'Unknown dog name in DB: B2 (at 12/02, 11:00)' }]);
+  });
+  it('a passing run at the same moment as an issues report is not newer: the issues stand', () => {
+    const m = [msg('integration-check', '2026-12-02T16:30:00Z', '⚠️ issues\n• x')];
+    expect(checkIntegration(m, WED_NOON, beat('2026-12-02T16:30:00Z', true))[0].status).toBe('warn');
+  });
+  it('a run that found issues is decided by its report, not its row', () => {
+    const m = [msg('integration-check', '2026-12-02T16:29:00Z', '⚠️ issues\n• Daytime missing from DB: Rex (A1)')];
+    expect(checkIntegration(m, WED_NOON, beat('2026-12-02T16:30:00Z', false))).toEqual(
+      [{ id: 'integration', key: 'Daytime missing from DB: Rex (A1)', status: 'warn', detail: 'Daytime missing from DB: Rex (A1) (at 12/02, 08:29)' }]);
+  });
+  it('a passing run more than 26 h old is no result', () => {
+    expect(checkIntegration([], WED_NOON, beat('2026-12-01T17:59:00Z', true))).toEqual(
+      [{ id: 'integration', key: 'ran', status: 'fail', detail: 'No Integration Check result in the last 26 h' }]);
+  });
+  it('a passing run exactly 26 h old still counts', () => {
+    expect(checkIntegration([], WED_NOON, beat('2026-12-01T18:00:00Z', true))[0].status).toBe('pass');
+  });
+  it('a failed run row is not a pass', () => {
+    expect(checkIntegration([], WED_NOON, beat('2026-12-02T16:30:00Z', true, 'failure'))[0].status).toBe('fail');
+  });
+  it('a row with no result is not a pass', () => {
+    expect(checkIntegration([], WED_NOON, { last_ran_at: '2026-12-02T16:30:00Z', status: 'success', result: null })[0].status).toBe('fail');
+  });
+  it('no row and no message is a fail, as before', () => {
+    expect(checkIntegration([], WED_NOON, undefined)[0].status).toBe('fail');
+  });
+  it('the whole check reads the integration-check cron_health row', () => {
+    const snap = {
+      cronRows: { 'integration-check': beat('2026-12-02T16:30:00Z', true) },
+      siteAccess: null, queue: { pending: 0, processing: 0, failed: 0 },
+      messages: [], boardings: [], statusChanges: [], livePayments: 0,
+    };
+    expect(evaluate(snap, WED_NOON).filter((r) => r.id === 'integration')).toEqual(
+      [{ id: 'integration', key: 'latest', status: 'pass', detail: 'Passed at 12/02, 08:30' }]);
   });
 });
 

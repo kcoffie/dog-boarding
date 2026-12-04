@@ -16,6 +16,7 @@
 import { pacificClock, isWeekday, CLAIM_ROWS } from './rosterTrigger.js';
 import { ALERT_JOBS as OPS_ALERT_JOBS } from './opsWatch.js';
 import { countsForPay } from '../utils/bookingStatus.js';
+import { nightRate } from '../utils/nightRate.js';
 
 export const STATUSES = ['pass', 'info', 'warn', 'fail'];
 export const HOUR_MS = 3600e3;
@@ -158,11 +159,22 @@ export function bulletLines(content) {
 /**
  * The latest Integration Check: none within NIGHTLY_MAX_AGE_MS = fail; passed = pass; otherwise
  * one warn per issue line (keyed by the line, so the same issue ages).
+ * A run that passes on run 2 or 3 sends no message, so its cron_health row (`beat`, #422) counts
+ * too: a passing row within the window and newer than the last message = pass. Any other row
+ * leaves the message to decide (an issue or failure always sends one).
+ * @param {Array<{job_name: string, sent_at: string, content: string}>} messages
+ * @param {Date} now
+ * @param {{ last_ran_at: string, status: string, result: object | null } | undefined} [beat]  cron_health 'integration-check'
  */
-export function checkIntegration(messages, now) {
+export function checkIntegration(messages, now, beat) {
   const runs = messages.filter((m) => m.job_name === 'integration-check').sort((a, b) => a.sent_at.localeCompare(b.sent_at));
   const last = runs.at(-1);
-  if (!last || now.getTime() - new Date(last.sent_at).getTime() > NIGHTLY_MAX_AGE_MS) {
+  const fresh = (iso) => now.getTime() - new Date(iso).getTime() <= NIGHTLY_MAX_AGE_MS;
+  if (beat?.status === 'success' && beat.result?.passed === true && fresh(beat.last_ran_at)
+    && (!last || new Date(beat.last_ran_at) > new Date(last.sent_at))) {
+    return [result('integration', 'latest', 'pass', `Passed at ${sfTime(beat.last_ran_at)}`)];
+  }
+  if (!last || !fresh(last.sent_at)) {
     return [result('integration', 'ran', 'fail', 'No Integration Check result in the last 26 h')];
   }
   if (String(last.content).startsWith('✅')) return [result('integration', 'latest', 'pass', `Passed at ${sfTime(last.sent_at)}`)];
@@ -235,14 +247,29 @@ export function checkOverlaps(all) {
   return out.length ? out : [result('overlap', 'none', 'pass', `${boardings.length} live boardings, no same-dog overlap`)];
 }
 
-/** A live boarding that may count, not yet over, with no rate on the booking or the dog = fail. */
+/**
+ * The rate pay counts a snapshot row's nights at (#312): pay's own `nightRate`, on the row mapped
+ * the way the app maps it (useBoardings: a missing booking price stays null; useDogs: parseFloat).
+ * @param {{ night_rate: number|string|null, dog_night_rate: number|string|null }} b
+ */
+export function payRate(b) {
+  return nightRate({ nightRate: b.night_rate != null ? parseFloat(b.night_rate) : null }, { nightRate: parseFloat(b.dog_night_rate) });
+}
+
+/**
+ * A live boarding that may count, not yet over, whose nights pay would count at $0 or less = fail
+ * (#312). The rule is pay's (`payRate`), so the check can't pass a night pay counts at $0: a
+ * booking price of 0 is used even when the dog has a rate, and says so.
+ */
 export function checkRates(all, now) {
   const today = pacificClock(now).date;
   const boardings = all.filter(mayCount);
   // Stryker disable next-line MethodExpression: a full timestamp compares to the date the same way as its first 10 characters
-  const missing = boardings.filter((b) => String(b.departure_datetime).slice(0, 10) >= today && !(b.night_rate > 0) && !(b.dog_night_rate > 0));
+  const missing = boardings.filter((b) => String(b.departure_datetime).slice(0, 10) >= today && !(payRate(b) > 0));
   return missing.length
-    ? missing.map((b) => result('rate', b.external_id, 'fail', `${b.external_id} has no night rate`))
+    ? missing.map((b) => result('rate', b.external_id, 'fail', parseFloat(b.dog_night_rate) > 0
+      ? `${b.external_id} has a night rate of 0 on the booking: pay counts $0 (the dog's rate is not used)`
+      : `${b.external_id} has no night rate`))
     : [result('rate', 'all', 'pass', 'Every current and upcoming boarding has a rate')];
 }
 
@@ -288,7 +315,7 @@ export function evaluate(s, now) {
     ...checkScheduleRun(s.cronRows.schedule),
     ...checkSiteAccess(s.siteAccess, now),
     ...checkQueue(s.queue),
-    ...checkIntegration(s.messages, now),
+    ...checkIntegration(s.messages, now, s.cronRows['integration-check']),
     ...checkReconcile(s.messages),
     ...checkAlerts(s.messages),
     ...checkOverlaps(s.boardings),

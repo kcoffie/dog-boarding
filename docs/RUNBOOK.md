@@ -210,6 +210,8 @@ The check runs 3×/day and compares DB boardings against the live schedule page.
 **To trigger the integration check on-demand:**
 GitHub Actions → `integration-check` → Run workflow.
 
+**Did it run?** Runs 2 and 3 of the day send nothing when they pass. Every run that reaches the compare writes `cron_health` `integration-check` (`result`: `passed`, `issues`, `reported`; #422), and `check:daily` counts a passing row as the latest result. A `failure` row means a report was needed and not delivered.
+
 ---
 
 ### "The Gmail monitor is sending alerts for old/irrelevant emails"
@@ -263,6 +265,7 @@ WHERE status = 'processing'
 - **"[date] is assigned to B but was paid to A."** The night was reassigned after it was paid. Since #389 a paid night can't be reassigned, so this only shows for data from before migration 032. To pay B instead, delete A's payment (all its nights return to Outstanding) and pay again.
 - **"A night changed since this page loaded (reassigned, or "worked following day" changed)…"** (#389) Someone changed one of the nights in another tab after this page loaded. Nothing was saved; the page has refreshed. Check the amounts and pay again.
 - **"[date] (name) can't be paid yet: a dog boarded that night has no rate."** Fix the rate on the booking site; the next sync brings it in. The app is never edited by hand.
+- **Daily check `rate` fail (#312): "<booking> has no night rate" or "<booking> has a night rate of 0 on the booking: pay counts $0 (the dog's rate is not used)."** A current or upcoming boarding (requests included) that pay would count at $0. Fix the price on the booking site (never in the app); the next sync brings it in and the fail clears. A booking price of 0 wins over the dog's own rate, so a dog with a rate doesn't help. Before paying the nights, check that no affected night was already paid at $0 (Payment History); if one was, delete that payment and pay again once the rate is in.
 - **Any other error in the Pay box** (for example "night amounts add up to…" or "cannot be changed"): the database refused a malformed payment. Nothing was saved. Note the text and report it as a bug.
 - **Drift check** (expect 0 rows; Kate runs it in the SQL editor), from `supabase/migrations/032_paid_nights_locked.sql`. Since #389 a deleted payment holds no nights on purpose, so 031's older check would list every deleted payment; use this one:
   ```sql
