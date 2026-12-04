@@ -68,6 +68,12 @@
     },
     "api/notify.js": {
       "maxDuration": 60
+    },
+    "api/roster-image.js": {
+      "includeFiles": "node_modules/harfbuzzjs/hb.wasm"
+    },
+    "api/intraday-image.js": {
+      "includeFiles": "node_modules/harfbuzzjs/hb.wasm"
     }
   },
   "git": {
