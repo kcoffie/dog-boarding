@@ -150,3 +150,100 @@ export function ageText(fromIso, now) {
   return hours < 48 ? `${Math.floor(hours)} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
+
+/** Today's date in San Francisco, as YYYY-MM-DD (every date in this project is SF time). */
+export function sfDate(now) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+/**
+ * The session's days (#414): the day session:start ran and today (SF), so a session that runs past
+ * midnight still checks the day it started. No start marker, or one older than 36 hours (a session
+ * that skipped session:start finds an earlier session's marker), = today only.
+ * @param {string | null} startAt  the marker's ISO time, or null
+ * @param {Date} now
+ * @returns {string[]}  YYYY-MM-DD, oldest first, no repeats
+ */
+const SESSION_MAX_MS = 36 * 3600e3;
+export function sessionDays(startAt, now) {
+  const today = sfDate(now);
+  const age = now.getTime() - Date.parse(startAt);
+  const start = age < SESSION_MAX_MS ? sfDate(new Date(startAt)) : today;
+  return start < today ? [start, today] : [today];
+}
+
+/**
+ * Is the handoff's plan new (#414)? Its current "Next session" heading must name one of the
+ * session's days (SF) and differ from the heading session:start printed: two sessions on one day
+ * would otherwise pass with the earlier session's plan. No recorded start heading = only the date
+ * is checked.
+ * @param {string | null} md  the handoff, or null when the file isn't there
+ * @param {string[]} days  sessionDays
+ * @param {string | null} startHeading  the heading at session start, or null
+ * @returns {string[]}  open items (none = current)
+ */
+export function handoffOpen(md, days, startHeading) {
+  if (md == null) return ['handoff: notes/SESSION_HANDOFF.md not found'];
+  const next = currentNextSession(md);
+  if (!next) return ['handoff: no "▶ Next session" section'];
+  const out = [];
+  if (!days.some((d) => next.heading.includes(d))) out.push(`handoff: "Next session" is not dated ${days.join(' or ')}: ${next.heading}`);
+  if (startHeading && next.heading === startHeading) out.push('handoff: "Next session" is the one this session started with (not rewritten)');
+  return out;
+}
+
+const DEPENDABOT = /dependabot/i;
+// Stryker disable next-line StringLiteral: with no author, any default that isn't "dependabot" reads the same
+const login = (pr) => pr.author?.login ?? '';
+
+/**
+ * PRs merged on the session's days (SF) with no recorded review (#414). A review row matches by
+ * its Ref: the PR's branch, "#N" or "PR #N"; any verdict counts (a changes-requested review is
+ * followed by its fixes, not a second review). Dependabot PRs get no reviewer run, so they're skipped.
+ * @param {{ number: number, headRefName: string, mergedAt: string, author?: { login?: string } }[]} merged
+ * @param {{ Ref: string }[]} reviews  the ledger's Reviews rows
+ * @param {string[]} days  sessionDays
+ * @returns {string[]}  open items
+ */
+export function unreviewedMerges(merged, reviews, days) {
+  const refs = new Set(reviews.map((r) => String(r.Ref).trim()));
+  return merged
+    .filter((pr) => days.includes(sfDate(new Date(pr.mergedAt))) && !DEPENDABOT.test(login(pr)) && !DEPENDABOT.test(pr.headRefName))
+    .filter((pr) => ![pr.headRefName, `#${pr.number}`, `PR #${pr.number}`].some((ref) => refs.has(ref)))
+    .map((pr) => `review: PR #${pr.number} (${pr.headRefName}) merged this session with no recorded review (npm run ledger:review)`);
+}
+
+/**
+ * The review check from its raw inputs (#414), so no rule lives in the runner: a failed or
+ * unreadable `gh pr list` is open (never read as "none merged"); a missing or broken ledger counts
+ * as no reviews (ledger:data reports a broken one separately).
+ * @param {{ code: number, stdout: string, out: string }} ghRun  `gh pr list --state merged --json number,headRefName,mergedAt,author`
+ * @param {string | null} ledgerMd
+ * @param {string[]} days  sessionDays
+ * @param {(md: string) => { reviews: { Ref: string }[] }} parseLedger
+ */
+export function reviewOpen(ghRun, ledgerMd, days, parseLedger) {
+  if (ghRun.code !== 0) return [`review: couldn't list this session's merged PRs (${ghRun.out.trim().split('\n')[0] || `exit ${ghRun.code}`})`];
+  let merged;
+  try { merged = JSON.parse(ghRun.stdout); } catch { return ['review: this session\'s merged PRs could not be read (gh output is not JSON)']; }
+  if (!Array.isArray(merged)) return ['review: this session\'s merged PRs could not be read (gh output is not a list)'];
+  // Stryker disable next-line all: a missing ledger throws in parseLedger and lands in the catch; any non-row array element has no Ref, so matches no branch
+  let reviews = [];
+  // Stryker disable next-line all: same as above (no ledger and a broken ledger both end with no rows)
+  try { if (ledgerMd != null) reviews = parseLedger(ledgerMd).reviews; } catch { reviews = []; }
+  return unreviewedMerges(merged, reviews, days);
+}
+
+/**
+ * The heading session:start recorded (out/session-start.json), from the file's text.
+ * @param {string | null} text  null when the file is missing
+ * @returns {{ heading: string | null, at: string | null, open: string[] }}
+ */
+export function startMarker(text) {
+  if (text == null) return { heading: null, at: null, open: [] };
+  try {
+    const { heading: h, at } = JSON.parse(text);
+    const when = typeof at === 'string' ? at : null;
+    return typeof h === 'string' && h ? { heading: h, at: when, open: [] } : { heading: null, at: when, open: ['handoff: out/session-start.json has no heading'] };
+  } catch { return { heading: null, at: null, open: ['handoff: out/session-start.json is unreadable'] }; }
+}

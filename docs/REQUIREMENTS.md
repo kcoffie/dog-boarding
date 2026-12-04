@@ -1795,7 +1795,7 @@ How well the development process works was only known by rebuilding it by hand: 
 **Tests:** `src/__tests__/processMetrics.test.js`
 
 ### REQ-664: Session start and end as code
-**Added:** v6.12.0 | **Status:** Complete (#409)
+**Added:** v6.12.0 | **Status:** Complete (#409; handoff and review checks #414)
 
 Each working session started and ended with the same long prompt, pasted by hand. The mechanical part is now one command each, and the judgment part is a project skill (`.claude/skills/session-start`, `session-end`) that reads its private details from the private notes. Rules: `src/lib/sessionRitual.js`; runners: `scripts/session-start.js`, `scripts/session-end.js`.
 
@@ -1806,6 +1806,9 @@ Each working session started and ended with the same long prompt, pasted by hand
 - **session:start** pulls the private notes and pulls `main` only when `main` is checked out (else fetches and says which branch; a failed fetch = fail), runs the suite, `check:daily`, `check:deploy` and `ledger:data`, prints the current plan, and ends with one line per step. A failing step doesn't stop the others; any fail exits 1
 - **Open work** (from `git status --porcelain=v1 --branch`, stdout only): uncommitted files (up to 5 named), a branch with no upstream, commits ahead of the upstream: one line each, for the repo and for the private notes. A `git status` that fails is open work naming the error, never clean
 - **session:end** writes nothing (the ledger is checked with `ledger:data --check`). Open work or a ledger that doesn't parse = open, exit 1. Open PRs are listed only (dependency PRs are always open; a failed list is printed, not counted). It says how long ago `check:daily` last ran ("N h ago" under 2 days, else "N d ago"). It is the session's last step, after the notes are pushed
+- **The session's days (#414):** session:start records the current plan's heading and its start time in `out/session-start.json` (git-ignored). session:end checks the San Francisco day session:start ran and today, so a session that runs past midnight still checks the day it started. No marker, a marker 36 hours old or more (an earlier session's, when session:start was skipped), or one from the future = today only
+- **Handoff rewritten (#414):** session:end lists as open: no handoff file; no "Next session" section; a heading that names none of the session's days (YYYY-MM-DD); a heading identical to the recorded one (a second session on the same day that didn't rewrite the plan); a marker file that is unreadable or has no heading. No marker = only the date is checked. Without the private notes (a public clone) the handoff is missing, so session:end exits 1 there by design
+- **Every PR merged this session reviewed (#414):** each PR merged on one of the session's days (SF; an evening merge is the next day in UTC and still counts) needs a row in the ledger's Reviews table whose Ref is its branch, `#N` or `PR #N`; any verdict counts (a changes-requested review is followed by its fixes, not a second review). Else it's open, naming the PR. Dependabot PRs (by author or branch) are skipped. A `gh` list that fails or isn't a JSON list is open, never read as "none merged"; a missing or broken ledger counts as no reviews
 - The skills hold no client, pet, staff or business names; anything private is read from `notes/SESSION_RITUAL.md`
 
 **Tests:** `src/__tests__/sessionRitual.test.js`
