@@ -32,7 +32,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
-import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carryForward, scheduledAlert, finishRun, EXIT } from '../src/lib/dailyCheck.js';
+import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carryForward, scheduledAlert, finishRun, runEvent, EXIT } from '../src/lib/dailyCheck.js';
 import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
@@ -167,8 +167,7 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
 
 /** End the run as finishRun decides (the rules and their tests are in dailyCheck.js). */
 async function finish(run) {
-  // GITHUB_EVENT_NAME is set by Actions: 'schedule' or 'workflow_dispatch' (a manual re-run).
-  const { exit, writeHeartbeat, beat } = finishRun({ ...run, event: process.env.GITHUB_EVENT_NAME ?? null });
+  const { exit, writeHeartbeat, beat } = finishRun({ ...run, event: runEvent(process.env) });
   if (writeHeartbeat) await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
   process.exit(exit);
 }

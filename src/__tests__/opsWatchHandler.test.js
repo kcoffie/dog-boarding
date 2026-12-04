@@ -169,6 +169,12 @@ describe('what the rules are given', () => {
     expect(res.body.findings).toEqual(['Daily check: last scheduled run 31h ago (limit 30h)']);
   });
 
+  it('REQ-662: a failed scheduled run in the log is reported with its error (#413)', async () => {
+    results.cron_health_log[0] = { data: [{ ran_at: new Date(Date.now() - 23.5 * 3600e3).toISOString(), status: 'failure', error_msg: 'check:daily alert not delivered' }], error: null };
+    const res = await call(AUTH, { dryRun: '1' });
+    expect(res.body.findings).toEqual(['Daily check failed: check:daily alert not delivered']);
+  });
+
   it('REQ-662: no scheduled check-daily run in the log is a finding (#413)', async () => {
     results.cron_health_log[0] = { data: [], error: null };
     const res = await call(AUTH, { dryRun: '1' });

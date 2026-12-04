@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  latestEntry, carryForward, newFails, scheduledAlert, heartbeat, finishRun, ageResults, checkAlerts, EXIT, ALERT_LINES, ALERT_LINE_CHARS,
+  latestEntry, carryForward, newFails, scheduledAlert, heartbeat, finishRun, runEvent, ageResults, checkAlerts, EXIT, ALERT_LINES, ALERT_LINE_CHARS,
 } from '../lib/dailyCheck.js';
 
 const r = (id, key, status, detail = `${id} ${key}`, extra = {}) => ({ id, key, status, detail, ...extra });
@@ -128,6 +128,17 @@ describe('the heartbeat row ops-watch reads', () => {
   });
   it('#413: a crash records how the run was started too', () => {
     expect(heartbeat({ crashed: 'boom', event: 'workflow_dispatch' }).result).toEqual({ event: 'workflow_dispatch' });
+  });
+});
+
+describe('#413: how the run was started', () => {
+  it('in Actions it is GitHub\'s event name', () => {
+    expect(runEvent({ GITHUB_EVENT_NAME: 'schedule' })).toBe('schedule');
+    expect(runEvent({ GITHUB_EVENT_NAME: 'workflow_dispatch' })).toBe('workflow_dispatch');
+  });
+  it('outside Actions it is local, never null (null means a run from before events were recorded)', () => {
+    expect(runEvent({})).toBe('local');
+    expect(runEvent({ GITHUB_EVENT_NAME: '' })).toBe('local');
   });
 });
 

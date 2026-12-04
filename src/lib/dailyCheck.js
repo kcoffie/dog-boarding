@@ -420,11 +420,22 @@ export function heartbeat({ crashed = null, counts = null, alerted = null, event
 }
 
 /**
+ * How the run was started, for the heartbeat (#413): GitHub's event name ('schedule',
+ * 'workflow_dispatch') in Actions, 'local' outside it. Never null, so a null event in the log
+ * only ever means a run from before events were recorded.
+ * @param {Record<string, string|undefined>} env
+ */
+export function runEvent(env) {
+  return env.GITHUB_EVENT_NAME || 'local';
+}
+
+/**
  * How a run ends (#413): its exit code, and whether it writes the heartbeat. Only scheduled runs
  * write it, so a session run can't hide a dead schedule. A crash exits 2. A scheduled run that
  * finished exits 0, or 1 when its alert wasn't delivered: an open fail alerted once, and a red run
  * (GitHub's email) every day would repeat it (Kate, 2026-12-03). A session run exits 1 on any fail.
- * @param {{ scheduled: boolean, exitCode?: number, counts?: object | null, alerted?: boolean | null, crashed?: string | null }} run
+ * @param {{ scheduled: boolean, exitCode?: number, counts?: object | null, alerted?: boolean | null, crashed?: string | null, event?: string | null }} run
+ *   event: how the run was started (`runEvent`), recorded in the heartbeat
  * @returns {{ exit: number, writeHeartbeat: boolean, beat: ReturnType<typeof heartbeat> | null }}
  */
 export function finishRun({ scheduled, exitCode = EXIT.ok, counts = null, alerted = null, crashed = null, event = null }) {
