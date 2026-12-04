@@ -5,7 +5,8 @@
  * @requirements REQ-662
  */
 import { describe, it, expect } from 'vitest';
-import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween } from '../lib/planCheck.js';
+import { checkPlan, dueDates, nearestDate, lastReplan, issueRefs, planLines, daysBetween, scheduledCarry, planUnreadable } from '../lib/planCheck.js';
+import { carryForward, ageResults } from '../lib/dailyCheck.js';
 
 const TODAY = '2026-12-04';
 const PLAN = [
@@ -72,6 +73,17 @@ describe('plan: what the plan text says', () => {
   it('"Last re-plan:" with no space before the date still reads', () => {
     expect(lastReplan('Last re-plan:2026-12-01')).toBe('2026-12-01');
   });
+  it('each item in a list with its own date gets its own date', () => {
+    const due = dueDates('- #1 (by Fri 12-11), #2 (by Wed 12-16), #3 (by Fri 1-08)', TODAY);
+    expect([due.get(1), due.get(2), due.get(3)]).toEqual(['2026-12-11', '2026-12-16', '2027-01-08']);
+  });
+  it('other date shapes date nothing ("due Fri 12-11", a date with no weekday)', () => {
+    expect(dueDates('- #1 (step 1 was due Fri 12-11)\n- #2 (by 12-11)', TODAY).size).toBe(0);
+  });
+  it('a "Last re-plan" in a status line is not the plan\'s re-plan date', () => {
+    expect(lastReplan('> Last re-plan: 2026-11-01\nLast re-plan: 2026-12-03')).toBe('2026-12-03');
+    expect(lastReplan('> Last re-plan: 2026-11-01')).toBe(null);
+  });
   it('a date in a status line dates nothing', () => {
     expect(dueDates('> #5 (by Fri 12-04)\n- #5', TODAY).has(5)).toBe(false);
   });
@@ -133,5 +145,24 @@ describe('plan: the check', () => {
   it('issues are reported in number order, each keyed by number so it ages on its own', () => {
     expect(checkPlan(PLAN, [issue(600), issue(312), issue(599)], '2026-12-11').map((r) => r.key)).toEqual(
       ['replan', 'due:312', 'unplaced:599', 'unplaced:600']);
+  });
+});
+
+describe('plan: scheduled runs and aging (#430)', () => {
+  const warn = { id: 'plan', key: 'due:338', status: 'warn', detail: '#338 was due 2026-11-02 (32 days ago) and is still open' };
+  it('a scheduled run without the plan carries the plan results; with it, only mutation is carried', () => {
+    expect(scheduledCarry(false)).toEqual(['mutation', 'plan']);
+    expect(scheduledCarry(true)).toEqual(['mutation']);
+  });
+  it('a plan warning survives a scheduled run without the plan and ages to fail after 48 h', () => {
+    const t0 = new Date('2026-12-04T20:31:00Z');
+    const run1 = ageResults([warn], null, t0);
+    const scheduled = ageResults(carryForward([], { results: run1 }, scheduledCarry(false)), { results: run1 }, new Date('2026-12-05T17:37:00Z'));
+    expect(scheduled.map((r) => [r.key, r.status, r.firstSeen])).toEqual([['due:338', 'warn', '2026-12-04T20:31:00.000Z']]);
+    const later = ageResults([warn], { results: scheduled }, new Date('2026-12-06T20:31:00Z'));
+    expect(later.map((r) => [r.key, r.status])).toEqual([['due:338', 'fail']]);
+  });
+  it('a plan file that can\'t be read is one warn', () => {
+    expect(planUnreadable('EACCES')).toEqual([{ id: 'plan', key: 'read', status: 'warn', detail: 'The sprint plan could not be read: EACCES' }]);
   });
 });

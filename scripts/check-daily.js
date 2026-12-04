@@ -36,7 +36,7 @@ import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, latestEntry, carry
 import { alertAndLog } from '../src/lib/alertKate.js';
 import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
-import { checkPlan } from '../src/lib/planCheck.js';
+import { checkPlan, scheduledCarry, planUnreadable } from '../src/lib/planCheck.js';
 import { pacificClock } from '../src/lib/rosterTrigger.js';
 
 const url = process.env.VITE_SUPABASE_URL;
@@ -140,7 +140,12 @@ function readMutation(now) {
 function readPlan(now) {
   const today = pacificClock(now).date;
   if (!existsSync(PLAN)) return checkPlan(null, null, today);
-  const md = readFileSync(PLAN, 'utf8');
+  let md;
+  try {
+    md = readFileSync(PLAN, 'utf8');
+  } catch (err) {
+    return planUnreadable(err.message);
+  }
   try {
     const issues = JSON.parse(gh(['issue', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,title']));
     return checkPlan(md, issues, today);
@@ -155,8 +160,11 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
   const now = new Date();
   const previous = lastRun();
   const mutation = scheduled ? { results: [], metric: previous?.metrics?.mutation ?? null } : readMutation(now);
-  const fresh = [...evaluate(await snapshot(now, previous), now), ...mutation.results, ...readPlan(now)];
-  const results = ageResults(scheduled ? carryForward(fresh, previous, ['mutation']) : fresh, previous, now);
+  // A scheduled run without the plan carries the last session's plan results, so they still age (#430)
+  const planHere = existsSync(PLAN);
+  const plan = planHere || !scheduled ? readPlan(now) : [];
+  const fresh = [...evaluate(await snapshot(now, previous), now), ...mutation.results, ...plan];
+  const results = ageResults(scheduled ? carryForward(fresh, previous, scheduledCarry(planHere)) : fresh, previous, now);
   const { counts, exitCode } = summarize(results);
 
   for (const status of ['fail', 'warn', ...(showAll ? ['info', 'pass'] : [])]) {

@@ -251,59 +251,75 @@ export function startMarker(text) {
 /** How many `## Session N` records the handoff keeps (#429); older ones move to the archive. */
 export const KEEP_SESSIONS = 3;
 
-const SESSION_RECORD = /^##\s+(?:Session\s+\d+|Previous session|Earlier sessions?)\b/i;
-const SUPERSEDED = /^##\s+\(superseded\)/i;
+// Headings are always "## " plus text, so each pattern is written once and matched on the heading line
+// Stryker disable next-line Regex: the ^ anchor is equivalent (only heading lines, which start with ##, are matched)
+const SESSION_N = /^##\s+Session\s+(\d+)/i;
+// Stryker disable next-line Regex: the ^ anchor is equivalent (only heading lines are matched)
+const OLDER_RECORD = /^##\s+(?:Previous|Earlier) sessions?\b/i;
+// "(superseded)" anywhere in the heading: the skill says only to mark the heading
+const SUPERSEDED = /\(superseded\)/i;
+// Stryker disable next-line Regex: only the year and month are used, so a shorter day match picks the same quarter
+const DATE = /\d{4}-\d{2}-\d{2}/;
+
+const headingOf = (section) => section.split('\n')[0];
 
 /**
- * The handoff cut at its `## ` headings: the preamble (before the first one), then each section
- * with its heading line and body, in file order.
+ * The handoff cut at its `## ` headings (outside code fences): the preamble (before the first
+ * one, all of it when there is none), then each section with its heading line and body, in file order.
  * @param {string} md
  * @returns {{ preamble: string, sections: string[] }}
  */
 export function handoffSections(md) {
   const lines = md.replace(/\r/g, '').split('\n');
-  const starts = lines.flatMap((l, i) => (/^##\s/.test(l) ? [i] : []));
-  if (starts.length === 0) return { preamble: lines.join('\n'), sections: [] };
+  // A "## " line inside a ``` code fence is text, not a heading
+  let fenced = false;
+  const starts = lines.flatMap((l, i) => {
+    if (/^\s*```/.test(l)) fenced = !fenced;
+    return !fenced && /^##\s/.test(l) ? [i] : [];
+  });
   const sections = starts.map((s, k) => lines.slice(s, starts[k + 1] ?? lines.length).join('\n'));
   return { preamble: lines.slice(0, starts[0]).join('\n'), sections };
 }
 
-/** A session record's number: `Session 68`, `Previous session (58)`, `Earlier session (49)`; none = -1. */
+/** A `## Session N` heading's number; any other heading = -1. */
 export function sessionNumber(heading) {
-  const m = heading.match(/^##\s+Session\s+(\d+)/i) ?? heading.match(/^##\s+(?:Previous|Earlier) sessions?\s*\((\d+)\)/i);
+  const m = heading.match(SESSION_N);
   return m ? Number(m[1]) : -1;
 }
 
-/** The archive file (under notes/) a section goes to: the quarter of its first date, else of `today`. */
+/**
+ * The archive file (under notes/) a section goes to: the quarter of its first date (the heading's,
+ * when it has one, since it comes first), else of `today`.
+ */
 export function archiveFile(section, today) {
-  const heading = section.split('\n')[0];
-  const date = (heading.match(/\d{4}-\d{2}-\d{2}/) ?? section.match(/\d{4}-\d{2}-\d{2}/) ?? [today])[0];
+  const date = (section.match(DATE) ?? [today])[0];
   return `archive/handoff-${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}.md`;
 }
 
 /**
  * What `handoff:archive` moves (#429): every superseded "Next session" block and every session
- * record except the KEEP_SESSIONS highest-numbered `## Session N`. Everything else stays: the
- * preamble, START HERE, the current Next session, reference sections.
+ * record (`## Session N`, `## Previous/Earlier session(s)`) except the KEEP_SESSIONS
+ * highest-numbered `## Session N`. Everything else stays: the preamble, START HERE, the current
+ * Next session, reference sections.
  * @param {string} md
  * @param {string} today  'YYYY-MM-DD' (SF), the quarter for a section with no date
  * @returns {{ kept: string, moved: Record<string, string[]> }}  moved: archive file → sections, file order
  */
 export function splitHandoff(md, today) {
   const { preamble, sections } = handoffSections(md);
-  const keepNumbers = new Set(sections
-    .filter((s) => /^##\s+Session\s+\d+/i.test(s)).map((s) => sessionNumber(s.split('\n')[0]))
-    .sort((a, b) => b - a).slice(0, KEEP_SESSIONS));
+  const numberOf = (s) => sessionNumber(headingOf(s));
+  // Stryker disable next-line EqualityOperator: there is no session 0, so >= 0 and > 0 pick the same records
+  const keep = new Set(sections.map(numberOf).filter((n) => n >= 0).sort((a, b) => b - a).slice(0, KEEP_SESSIONS));
   const kept = [];
   const moved = {};
   for (const s of sections) {
-    const heading = s.split('\n')[0];
-    const archive = SUPERSEDED.test(heading) || (SESSION_RECORD.test(heading) && !(/^##\s+Session\s+\d+/i.test(heading) && keepNumbers.has(sessionNumber(heading))));
-    if (!archive) { kept.push(s); continue; }
-    const file = archiveFile(s, today);
-    (moved[file] ??= []).push(s);
+    const heading = headingOf(s);
+    // Stryker disable next-line EqualityOperator: there is no session 0
+    const record = numberOf(s) >= 0 || OLDER_RECORD.test(heading);
+    if (!SUPERSEDED.test(heading) && !(record && !keep.has(numberOf(s)))) { kept.push(s); continue; }
+    (moved[archiveFile(s, today)] ??= []).push(s);
   }
-  return { kept: [preamble, ...kept].join('\n'), moved };
+  return { kept: [...(preamble ? [preamble] : []), ...kept].join('\n'), moved };
 }
 
 /**
@@ -330,6 +346,7 @@ export function addToArchive(existing, file, sections) {
  */
 export function archiveOpen(md) {
   if (md == null) return [];
+  // Stryker disable next-line StringLiteral: the date only names archive files, which a count doesn't use
   const count = Object.values(splitHandoff(md, '2000-01-01').moved).flat().length;
   return count ? [`handoff: ${count} old section(s) to archive: run \`npm run handoff:archive\`, then commit the notes`] : [];
 }

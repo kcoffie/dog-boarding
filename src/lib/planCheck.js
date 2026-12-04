@@ -6,8 +6,12 @@
  * The plan is markdown. What counts:
  * - Status lines (blockquotes, `>`) are history: they place nothing and date nothing.
  * - An open issue is placed when any other line names it (`#N`).
- * - A due date is `by <weekday> M-DD` on a line, for the issues named before it on that line. An
- *   issue dated on several lines is due on the latest of them (a re-dated item keeps its old line).
+ * - A due date is `by <weekday> M-DD` on a line, for the issues named between the previous date on
+ *   that line (or its start) and this one, so "#1 (by Fri 12-11), #2 (by Wed 12-16)" dates each
+ *   issue on its own. An issue dated on several lines is due on the latest of them (a re-dated item
+ *   keeps its old line). Other date shapes ("due Fri 12-11", "12/11") date nothing.
+ * - "Placed" is looser than "in the ranked list or the inbox": any non-status line naming the issue
+ *   places it (January, February and backlog lines place work too).
  * - `Last re-plan: YYYY-MM-DD` records the last re-plan.
  * Every date is San Francisco's; the year is the one that puts M-DD nearest today.
  */
@@ -45,16 +49,19 @@ export function nearestDate(month, day, today) {
 }
 
 /**
- * Each issue's due date: `by <weekday> M-DD` applies to the issues named before it on its line;
- * the latest date wins.
+ * Each issue's due date: `by <weekday> M-DD` applies to the issues named since the previous date on
+ * its line; the latest date wins.
  * @returns {Map<number, string>}
  */
 export function dueDates(md, today) {
   const due = new Map();
   for (const line of planLines(md)) {
+    let from = 0;
     for (const m of line.matchAll(/\bby\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(\d{1,2})-(\d{1,2})\b/gi)) {
       const date = nearestDate(Number(m[1]), Number(m[2]), today);
-      for (const n of issueRefs(line.slice(0, m.index))) {
+      const named = issueRefs(line.slice(from, m.index));
+      from = m.index + m[0].length;
+      for (const n of named) {
         // Stryker disable next-line EqualityOperator: replacing a date with the same date changes nothing
         if (!due.has(n) || due.get(n) < date) due.set(n, date);
       }
@@ -65,7 +72,8 @@ export function dueDates(md, today) {
 
 /** The plan's `Last re-plan: YYYY-MM-DD`, or null. */
 export function lastReplan(md) {
-  const m = String(md).match(/Last re-plan:\s*(\d{4}-\d{2}-\d{2})/);
+  // Stryker disable next-line StringLiteral: the date sits on the same line as its label, so the joiner can't change the match
+  const m = planLines(md).join('\n').match(/Last re-plan:\s*(\d{4}-\d{2}-\d{2})/);
   return m ? m[1] : null;
 }
 
@@ -105,4 +113,19 @@ export function checkPlan(md, openIssues, today, issuesError = null) {
     }
   }
   return out.length ? out : [result('plan', 'pass', `Every open issue is in the plan; nothing due within ${DUE_SOON_DAYS} days; re-planned ${replan}`)];
+}
+
+/**
+ * The ids a scheduled run carries forward from the previous run instead of checking (#430): the
+ * mutation check always, and the plan check when the plan isn't in its checkout. Carried results
+ * keep their first-seen time, so a plan warning still ages to fail (48 h) and alerts.
+ * @param {boolean} planHere
+ */
+export function scheduledCarry(planHere) {
+  return planHere ? ['mutation'] : ['mutation', 'plan'];
+}
+
+/** The plan file exists but couldn't be read: one warn (the other checks still run). */
+export function planUnreadable(message) {
+  return [result('read', 'warn', `The sprint plan could not be read: ${message}`)];
 }
