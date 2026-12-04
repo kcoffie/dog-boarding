@@ -182,8 +182,14 @@ describe('plan: the open-issue list (#430)', () => {
       expect(() => parseOpenIssues(bad), bad).toThrow('the open-issue list is not a list of { number, title }');
     }
   });
-  it('the workflow\'s failure line (gh failed, with its error) throws, so it is a warn', () => {
-    expect(() => parseOpenIssues('not a list: gh failed: HTTP 401: Bad credentials')).toThrow(SyntaxError);
+  it('the workflow\'s failure line throws gh\'s own error, and the plan warn carries it', () => {
+    expect(() => parseOpenIssues('not a list: gh failed: HTTP 401: Bad credentials\n')).toThrow(/^gh failed: HTTP 401: Bad credentials$/);
+    let msg;
+    try { parseOpenIssues('not a list: gh failed: HTTP 401: Bad credentials'); } catch (err) { msg = err.message; }
+    expect(checkPlan('Last re-plan: 2026-12-04\n', null, '2026-12-04', msg)).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'issues', detail: expect.stringContaining('HTTP 401: Bad credentials') })]));
+  });
+  it('a failure line with no error text still says gh failed', () => {
+    expect(() => parseOpenIssues('not a list: ')).toThrow(/^gh failed$/);
   });
   it('the scheduled run reads OPEN_ISSUES_FILE and never calls gh', () => {
     const calls = [];

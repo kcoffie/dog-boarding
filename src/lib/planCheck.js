@@ -130,6 +130,9 @@ export function planUnreadable(message) {
   return [result('read', 'warn', `The sprint plan could not be read: ${message}`)];
 }
 
+/** What the scheduled workflow writes in place of the list when gh fails, before gh's first error line. */
+export const GH_FAILED = 'not a list: ';
+
 /**
  * The open-issue list as `gh issue list --json number,title` prints it (#430). The scheduled run
  * gets it from a file a separate workflow step wrote (`OPEN_ISSUES_FILE`), so the GitHub token
@@ -139,6 +142,8 @@ export function planUnreadable(message) {
  * @returns {Array<{ number: number, title: string }>}
  */
 export function parseOpenIssues(text) {
+  // The workflow's failure line: carry gh's own error into the warn
+  if (text.startsWith(GH_FAILED)) throw new Error(text.slice(GH_FAILED.length).trim() || 'gh failed');
   const list = JSON.parse(text);
   if (!Array.isArray(list) || !list.every((i) => Number.isInteger(i?.number) && typeof i.title === 'string')) {
     throw new Error('the open-issue list is not a list of { number, title }');
