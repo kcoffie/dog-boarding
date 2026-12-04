@@ -1775,7 +1775,7 @@ The production checks used to be a dozen hand-run queries at the start of each w
 - **Which bookings:** live (not cancelled) and not declined or canceled on the site; requests are included (they count once confirmed). Every row is read, page by page
 - **Same-dog overlap** between two such boardings (each starts before the other ends) = one fail per pair; none = pass
 - **Unknown status:** a boarding departing today or later whose site status couldn't be mapped (`unknown`, out of pay) = warn keyed by its ID
-- **Rates:** such a boarding departing today or later with no rate on the booking and none on the dog = fail
+- **Rates (#312):** such a boarding departing today or later whose nights pay counts at $0 = fail. The check uses pay's own `nightRate` (REQ-203): the booking price, else the dog's rate, else 0. A booking price of 0 is used as is, so it fails even when the dog has a rate ("night rate of 0 on the booking: pay counts $0"); otherwise "no night rate". The alert is the scheduled daily run (next morning, 9:37am PST): quick enough, since pay is by period (Kate, 2026-12-04)
 - **Requests** (`booking_status` `pending`): arrival today or earlier = warn (it may be boarding while still a request); later = info
 - **Status changes** since the last run (or the last 26 h, whichever is earlier) and the live payment count: info
 - **Warnings age:** a warn or fail keeps the time it was first seen, carried from the previous run when the same check and key was a warn or fail there; otherwise it is first seen now. A warn first seen 48 h or more ago becomes a fail that says since when. Pass and info carry no first sighting
