@@ -44,6 +44,9 @@ describe('plan: what the plan text says', () => {
     expect(nearestDate(11, 20, '2026-12-04')).toBe('2026-11-20');
     expect(nearestDate(12, 23, '2027-01-02')).toBe('2026-12-23');
   });
+  it('a tie between two years (183 days each way across a Feb 29) picks the earlier year', () => {
+    expect(nearestDate(3, 1, '2027-08-31')).toBe('2027-03-01');
+  });
   it('the last re-plan date, or null', () => {
     expect(lastReplan(PLAN)).toBe('2026-12-04');
     expect(lastReplan('# no date')).toBe(null);

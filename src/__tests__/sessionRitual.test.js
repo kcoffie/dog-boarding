@@ -529,7 +529,11 @@ describe('handoff archive (#429)', () => {
     expect(splitHandoff('## Session 9 (2026-12-01)\na\n## Session 1 (2026-01-01)\nb\n## Session 2 (2026-01-02)\nc\n## Session 3 (2026-01-03)\nd', '2026-12-04').kept)
       .toBe('## Session 9 (2026-12-01)\na\n## Session 2 (2026-01-02)\nc\n## Session 3 (2026-01-03)\nd');
   });
-  it('archiving keeps every section exactly once: kept plus moved is the original, in order', () => {
+  it('the current plan skips a Next session heading marked (superseded) at its end', () => {
+    const md = '## ▶ Next session (written 2026-12-03) (superseded)\nold\n## ▶ Next session (written 2026-12-04)\nnew\n';
+    expect(currentNextSession(md)).toEqual({ heading: '▶ Next session (written 2026-12-04)', body: 'new' });
+  });
+  it('archiving keeps every section exactly once: kept plus moved holds the same sections', () => {
     const { kept, moved } = splitHandoff(HANDOFF, '2027-02-01');
     const all = [...handoffSections(kept).sections, ...Object.values(moved).flat()];
     expect(all.sort()).toEqual([...handoffSections(HANDOFF).sections].sort());

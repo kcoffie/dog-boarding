@@ -21,7 +21,7 @@ The routine that used to be pasted at the end of each session. The mechanical ch
   - Write a new `## ▶ Next session (written end of session N, date ~time PT)` section: state (main's commit, the suite baseline as "N passed / M skipped" — **main's** suite after the last merge, not a feature branch's — open PRs), then numbered steps in priority order, each with what "done" means and anything to re-check by date.
   - Add a short `## Session N` record of what happened.
   - Run `npm run handoff:archive` (#429): it moves superseded plans and all but the last 3 session records to `notes/archive/`, so the next session reads less.
-- **Plan check (#430):** `check:daily`'s `plan` lines must be clean or explained: every new issue is in the plan's Inbox (or placed), dates are current, and "Last re-plan" is updated when you re-planned.
+- **Plan check (#430):** `check:daily`'s `plan` lines must be clean or explained: every new issue is in the plan's Inbox (or placed), dates are current, and "Last re-plan" is updated when you re-planned. **After the plan is final, re-run `npm run check:daily`** and commit its history with the notes: the scheduled run carries the last plan results forward, so a stale warning would age into a false alert.
 - Commit and push the notes. The handoff, the check history and the ledger go together.
 
 ## 3. Memory

@@ -44,7 +44,7 @@ export function nearestDate(month, day, today) {
   const year = Number(today.slice(0, 4));
   const pad = (n) => String(n).padStart(2, '0');
   const candidates = [year - 1, year, year + 1].map((y) => `${y}-${pad(month)}-${pad(day)}`);
-  // Stryker disable next-line EqualityOperator: two candidate years are never the same distance from today (a year apart, 365/366 days)
+  // On a tie (exactly 183 days either way across a Feb 29) the earlier year wins: a plan date is never half a year out
   return candidates.reduce((best, c) => (Math.abs(daysBetween(today, c)) < Math.abs(daysBetween(today, best)) ? c : best));
 }
 

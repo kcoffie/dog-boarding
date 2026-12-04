@@ -9,14 +9,15 @@
 const NEXT = /^##\s+▶\s*Next session\b/;
 
 /**
- * The handoff's current "Next session" section: the first `## ▶ Next session` heading (a superseded
- * one is headed `## (superseded) ▶ …`, so it never matches), up to the next `## ` heading.
+ * The handoff's current "Next session" section: the first `## ▶ Next session` heading not marked
+ * `(superseded)` (at its start, as the skill writes it, or anywhere: the archive's rule, #429), up to
+ * the next `## ` heading.
  * @param {string} md  the handoff
  * @returns {{ heading: string, body: string } | null}
  */
 export function currentNextSession(md) {
   const lines = md.replace(/\r/g, '').split('\n');
-  const start = lines.findIndex((l) => NEXT.test(l));
+  const start = lines.findIndex((l) => NEXT.test(l) && !/\(superseded\)/i.test(l));
   if (start === -1) return null;
   let end = start + 1;
   // Stryker disable next-line EqualityOperator: one step past the end reads undefined, which no heading matches, and slice stops at the end anyway
