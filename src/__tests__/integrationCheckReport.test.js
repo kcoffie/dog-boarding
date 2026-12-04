@@ -14,7 +14,7 @@ vi.mock('../lib/alertKate.js', async (importOriginal) => ({
 vi.mock('../../api/_cronHealth.js', () => ({ writeCronHealth: vi.fn() }));
 const { alertAndLog } = await import('../lib/alertKate.js');
 const { writeCronHealth } = await import('../../api/_cronHealth.js');
-const { sendReport, reportAndRecord } = await import('../../scripts/integration-check.js');
+const { sendReport, reportAndRecord, buildReport } = await import('../../scripts/integration-check.js');
 
 const DB = { fake: 'supabase' };
 
@@ -69,5 +69,42 @@ describe('#422: every compared run records its outcome in cron_health', () => {
     alertAndLog.mockResolvedValue(true);
     await reportAndRecord(DB, 'issues', { passed: false, issues: 1, needed: true });
     expect(alertAndLog.mock.invocationCallOrder[0]).toBeLessThan(writeCronHealth.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('#422: the report main sends and records', () => {
+  const clean = { today: '12/4', boardingPassed: true, boardingIssues: [], daytimePassed: true, daytimeIssues: [], boardingCount: 3, domCount: 12, dbCount: 12 };
+  const issues = { ...clean, boardingPassed: false, boardingIssues: ['Missing from DB: Rex (A1)'], daytimePassed: false, daytimeIssues: ['Daytime missing from DB: Bo (B2)', 'Unknown dog name in DB: C3'] };
+
+  it('a passing run 2 or 3 needs no report and records a pass with 0 issues', () => {
+    expect(buildReport({ ...clean, alwaysSend: false })).toMatchObject({ passed: true, issues: 0, needed: false });
+  });
+  it('run 1 or a manual run always needs its report, even when it passes', () => {
+    expect(buildReport({ ...clean, alwaysSend: true })).toMatchObject({ passed: true, needed: true });
+  });
+  it('any issue needs a report on every run, and counts boarding and daytime issues together', () => {
+    expect(buildReport({ ...issues, alwaysSend: false })).toMatchObject({ passed: false, issues: 3, needed: true });
+  });
+  it('a daytime issue alone is not a pass', () => {
+    expect(buildReport({ ...clean, daytimePassed: false, daytimeIssues: ['x'], alwaysSend: false })).toMatchObject({ passed: false, issues: 1, needed: true });
+  });
+  it('a boarding issue alone is not a pass', () => {
+    expect(buildReport({ ...clean, boardingPassed: false, boardingIssues: ['x'], alwaysSend: false })).toMatchObject({ passed: false, issues: 1, needed: true });
+  });
+  it('a passing report starts with ✅ (what check:daily reads as a pass)', () => {
+    expect(buildReport({ ...clean, alwaysSend: true }).message).toBe(
+      '✅ Integration check passed (12/4)\nBoarding: 3 in DB — all match schedule\nDaytime today: 12 on schedule, 12 in DB — all good');
+  });
+  it('an issues report lists each issue as a bullet under its section (what check:daily keys warnings on)', () => {
+    expect(buildReport({ ...issues, alwaysSend: false }).message).toBe(
+      '⚠️ Integration check found issues (12/4)\nBoarding:\n• Missing from DB: Rex (A1)\nDaytime:\n• Daytime missing from DB: Bo (B2)\n• Unknown dog name in DB: C3');
+  });
+  it('a section with no issues is left out', () => {
+    expect(buildReport({ ...clean, daytimePassed: false, daytimeIssues: ['x'], alwaysSend: false }).message).toBe(
+      '⚠️ Integration check found issues (12/4)\nDaytime:\n• x');
+  });
+  it('an empty Daytime section is left out too', () => {
+    expect(buildReport({ ...clean, boardingPassed: false, boardingIssues: ['y'], alwaysSend: false }).message).toBe(
+      '⚠️ Integration check found issues (12/4)\nBoarding:\n• y');
   });
 });
