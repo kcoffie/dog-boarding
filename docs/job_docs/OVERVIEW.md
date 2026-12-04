@@ -22,6 +22,7 @@ All automated work in this system runs as either Vercel cron jobs (nightly, insi
 | `notify-830am` | Vercel crons (15:00 / 16:00 UTC); GH Actions manual only | 8:00–8:59 AM Mon–Fri | On change (REQ-659) | Full team |
 | `notify-friday-pm` | Vercel crons (22:00, 23:00, Sat 00:00 UTC); GH Actions manual only | 3:00 PM Fri, 4pm retry | Always (REQ-659) | Full team |
 | `notify-intraday` | GH Actions | 9am–8pm hourly Mon–Fri | On boarding delta | Full team |
+| `check-daily` (#413) | GH Actions in the **private notes repo** (logs private) | 10:37 AM daily (17:37 UTC; 9:37 AM PST) | When a new fail appears | Kate only |
 
 ---
 

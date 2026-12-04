@@ -16,24 +16,34 @@
  * score is parsed from its log once and cached next to the history (mutation-runs.json), which is
  * also the score's trend over time.
  *
- * Env (from .env.local): VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+ * Scheduled runs (#413): `--scheduled` is the daily workflow in the private notes repo. It skips
+ * the mutation check (its previous results are carried forward), sends one Telegram alert when a
+ * new fail appears, and writes the cron_health 'check-daily' heartbeat that ops-watch reads.
+ * Sessions never write the heartbeat, so a session run can't hide a dead schedule.
+ * Exit codes (EXIT): 0 nothing failed, 1 something failed, 2 the check crashed.
+ *
+ * Env (from .env.local or the workflow): VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY; scheduled
+ * runs also TELEGRAM_BOT_TOKEN, TELEGRAM_ALERT_CHAT_ID.
  */
 import { createClient } from '@supabase/supabase-js';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ROOT, privatePath } from './privatePath.js';
-import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS } from '../src/lib/dailyCheck.js';
+import { evaluate, ageResults, summarize, NIGHTLY_MAX_AGE_MS, EXIT, latestEntry, carryForward, scheduledAlert, heartbeat } from '../src/lib/dailyCheck.js';
+import { alertAndLog } from '../src/lib/alertKate.js';
+import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
 
 const url = process.env.VITE_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!url || !key) {
   console.error('[check-daily] Missing VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY (run from the repo root with .env.local present)');
-  process.exit(1);
+  process.exit(EXIT.crash);
 }
 const db = createClient(url, key);
 const showAll = process.argv.includes('--all');
+const scheduled = process.argv.includes('--scheduled');
 const HISTORY = privatePath('checks/history.jsonl', 'check-daily-history.jsonl');
 const MUTATION_CACHE = join(dirname(HISTORY), 'mutation-runs.json');
 const PAGE = 1000; // Supabase's most rows per answer
@@ -46,14 +56,7 @@ function must({ data, error, count }, what) {
 }
 
 function lastRun() {
-  if (!existsSync(HISTORY)) return null;
-  const lines = readFileSync(HISTORY, 'utf8').trim().split('\n').filter(Boolean);
-  if (!lines.length) return null;
-  try {
-    return JSON.parse(lines.at(-1));
-  } catch (err) {
-    throw new Error(`the last line of ${HISTORY} isn't valid JSON (${err.message}): fix or remove it`, { cause: err });
-  }
+  return existsSync(HISTORY) ? latestEntry(readFileSync(HISTORY, 'utf8')) : null;
 }
 
 async function snapshot(now, previous) {
@@ -131,8 +134,9 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
 (async () => {
   const now = new Date();
   const previous = lastRun();
-  const mutation = readMutation(now);
-  const results = ageResults([...evaluate(await snapshot(now, previous), now), ...mutation.results], previous, now);
+  const mutation = scheduled ? { results: [], metric: previous?.metrics?.mutation ?? null } : readMutation(now);
+  const fresh = [...evaluate(await snapshot(now, previous), now), ...mutation.results];
+  const results = ageResults(scheduled ? carryForward(fresh, previous, ['mutation']) : fresh, previous, now);
   const { counts, exitCode } = summarize(results);
 
   for (const status of ['fail', 'warn', ...(showAll ? ['info', 'pass'] : [])]) {
@@ -144,8 +148,20 @@ const ICON = { pass: '✓', info: '·', warn: '!', fail: '✗' };
   mkdirSync(dirname(HISTORY), { recursive: true });
   appendFileSync(HISTORY, JSON.stringify(historyEntry(now, counts, results, mutation.metric)) + '\n');
   console.log(`[check-daily] history: ${HISTORY.slice(ROOT.length + 1)}`);
+
+  if (scheduled) {
+    const text = scheduledAlert(results, previous);
+    const alerted = text ? await alertAndLog(db, 'check-daily', text) : null;
+    console.log(`[check-daily] alert: ${text ? (alerted ? 'delivered' : 'NOT delivered') : 'no new fail'}`);
+    const beat = heartbeat({ counts, alerted });
+    await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
+  }
   process.exit(exitCode);
-})().catch((err) => {
-  console.error(`[check-daily] ${err.message}`);
-  process.exit(1);
+})().catch(async (err) => {
+  console.error(`[check-daily] crashed: ${err.message}`);
+  if (scheduled) {
+    const beat = heartbeat({ crashed: err.message });
+    await writeCronHealth(db, 'check-daily', beat.status, beat.result, beat.error);
+  }
+  process.exit(EXIT.crash);
 });

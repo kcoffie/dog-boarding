@@ -25,8 +25,11 @@ export const WARN_AGE_LIMIT_MS = 48 * HOUR_MS;
 export const NIGHTLY_MAX_AGE_MS = 26 * HOUR_MS;
 /** The nightly sync jobs, by cron_health row. */
 export const NIGHTLY_CRONS = ['auth', 'schedule', 'detail'];
-/** Jobs read by their own check (not as alerts), and forwards that aren't alerts. */
-export const NOT_ALERTS = ['integration-check', 'sync-reconcile', 'gmail-monitor', 'send-question'];
+/**
+ * Jobs read by their own check (not as alerts), and forwards that aren't alerts. check-daily's own
+ * alert is here so yesterday's alert never becomes today's warning (and the next alert) (#413).
+ */
+export const NOT_ALERTS = ['integration-check', 'sync-reconcile', 'gmail-monitor', 'send-question', 'check-daily'];
 /** Jobs whose message is an alert to Kate: ops-watch's list (kept in one place) less NOT_ALERTS, plus ops-watch itself. */
 export const ALERT_JOBS = [...OPS_ALERT_JOBS.filter((j) => !NOT_ALERTS.includes(j)), 'ops-watch'];
 /** sync-reconcile lines that report a problem (warn), not an action the sync took (info). */
@@ -323,4 +326,90 @@ export function ageResults(results, previous, now) {
 export function summarize(results) {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, results.filter((r) => r.status === s).length]));
   return { counts, exitCode: counts.fail > 0 ? 1 : 0 };
+}
+
+// ---- Scheduled runs (#413) ----
+
+/** The check's exit codes: 0 nothing failed, 1 something failed, 2 the check itself crashed. */
+export const EXIT = { ok: 0, fail: 1, crash: 2 };
+/** Fail lines in one alert, and the most characters per line. */
+export const ALERT_LINES = 5;
+export const ALERT_LINE_CHARS = 200;
+
+/**
+ * The newest run in the history: the entry with the latest `at`, not the last line (a union merge
+ * of two writers doesn't keep lines in time order). Blank lines are skipped.
+ * @param {string} text  history.jsonl
+ * @returns {object | null}
+ * @throws naming the line that isn't valid JSON or has no `at`
+ */
+export function latestEntry(text) {
+  let latest = null;
+  text.replace(/\r/g, '').split('\n').forEach((line, i) => {
+    if (!line.trim()) return;
+    let entry;
+    try { entry = JSON.parse(line); } catch (err) { throw new Error(`history line ${i + 1} isn't valid JSON (${err.message}): fix or remove it`, { cause: err }); }
+    if (typeof entry?.at !== 'string' || !Number.isFinite(Date.parse(entry.at))) throw new Error(`history line ${i + 1} has no valid "at"`);
+    if (!latest || Date.parse(entry.at) > Date.parse(latest.at)) latest = entry;
+  });
+  return latest;
+}
+
+/**
+ * A check skipped this run (e.g. 'mutation' in scheduled runs) keeps its previous results, with
+ * their firstSeen, marked `carried`: its warnings keep aging and the next full run sees them.
+ * @param {object[]} results  this run's results (without the skipped ids)
+ * @param {object | null} previous  latestEntry
+ * @param {string[]} skippedIds
+ * @returns {object[]}
+ */
+export function carryForward(results, previous, skippedIds) {
+  // Stryker disable next-line ArrayDeclaration: any stand-in element has no id, so nothing is carried either way
+  const carried = (previous?.results ?? []).filter((r) => skippedIds.includes(r.id)).map((r) => ({ ...r, carried: true }));
+  return [...results, ...carried];
+}
+
+/**
+ * The fails that weren't fails in the previous run: new problems, and warnings that just aged.
+ * Kate's rule (2026-12-03): while a fail stays open, alert only when a new one appears.
+ * @param {object[]} results  aged results
+ * @param {object | null} previous
+ * @returns {object[]}
+ */
+export function newFails(results, previous) {
+  // Stryker disable next-line ArrayDeclaration: any stand-in element has no status, so it's never a previous fail
+  const before = new Set((previous?.results ?? []).filter((r) => r.status === 'fail').map(identity));
+  return results.filter((r) => r.status === 'fail' && !before.has(identity(r)));
+}
+
+/**
+ * The Telegram alert for a scheduled run, or null when there's nothing new to say: the count of
+ * fails, how many are new, and the first ALERT_LINES new ones, each cut to ALERT_LINE_CHARS.
+ * @param {object[]} results
+ * @param {object | null} previous
+ * @returns {string | null}
+ */
+export function scheduledAlert(results, previous) {
+  const fresh = newFails(results, previous);
+  if (!fresh.length) return null;
+  const total = results.filter((r) => r.status === 'fail').length;
+  const cut = (t) => (t.length > ALERT_LINE_CHARS ? `${t.slice(0, ALERT_LINE_CHARS - 1)}…` : t);
+  const lines = fresh.slice(0, ALERT_LINES).map((r) => `- ${cut(`${r.id} ${r.key}: ${r.detail}`)}`);
+  const more = fresh.length > ALERT_LINES ? [`- …and ${fresh.length - ALERT_LINES} more`] : [];
+  return [`Daily check: ${total} fail (${fresh.length} new)`, ...lines, ...more, 'Details: notes/checks/history.jsonl'].join('\n');
+}
+
+/**
+ * The heartbeat row a scheduled run writes (cron_health 'check-daily'): success when the check
+ * finished and any alert was delivered (its fails are in result), failure on a crash or an alert
+ * that wasn't delivered. ops-watch reads it.
+ * @param {{ crashed?: string | null, counts?: object | null, alerted?: boolean | null }} run
+ *   alerted: null = no alert needed, true = delivered, false = not delivered
+ * @returns {{ status: 'success'|'failure', result: object | null, error: string | null }}
+ */
+export function heartbeat({ crashed = null, counts = null, alerted = null }) {
+  if (crashed) return { status: 'failure', result: null, error: `check:daily crashed: ${crashed}` };
+  const result = { counts, alerted };
+  if (alerted === false) return { status: 'failure', result, error: 'check:daily alert not delivered' };
+  return { status: 'success', result, error: null };
 }

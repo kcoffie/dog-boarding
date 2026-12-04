@@ -104,3 +104,10 @@ Adding secrets is Kate's to do (her rule). The service-role key in one more plac
 - **Q3:** daily, weekends included.
 
 **Decisions for Kate:** Q1–Q3; repeat alerts (every day while a fail is open, or only when a new fail appears); adding the secrets (hers).
+
+## Kate's decisions (2026-12-03)
+1. Scheduled runs skip the mutation check (`--no-mutation`); sessions still read it.
+2. The service-role key goes in the notes repo, contained as in finding 6.
+3. Daily, weekends included, at 17:37 UTC.
+4. While a fail stays open, alert only when a new fail appears (not every day).
+5. Kate adds the secrets to the notes repo.
