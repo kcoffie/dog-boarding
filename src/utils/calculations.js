@@ -81,12 +81,14 @@ export function calculateDaytimeGross(dogs, boardings, dateStr) {
  */
 export function nightLines(dogs, boardings, dateStr, percentage, followingDay) {
   const stays = nightStays(dogs, boardings, dateStr);
-  const named = (s) => s.dog.name || 'Unnamed dog';
+  // A blank or spaces-only name would be refused by the database (034), so it gets a placeholder.
+  const named = (s) => s.dog.name?.trim() || 'Unnamed dog';
   const gross = stays.reduce((total, s) => total + s.rate, 0);
   const dayDogs = followingDay ? stays.map((s) => ({ name: named(s), rate: s.dog.dayRate ?? 0 })) : [];
   const dayGross = dayDogs.reduce((total, d) => total + d.rate, 0);
   return {
-    percentage,
+    // A number, even if a setting ever held text: the database refuses a percentage that isn't (034).
+    percentage: Number(percentage),
     dogs: stays.map((s) => ({ name: named(s), rate: s.rate })),
     gross,
     share: calculateNet(gross, percentage),

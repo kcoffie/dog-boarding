@@ -59,13 +59,23 @@ describe('REQ-045: nightLines, how a night is priced', () => {
     expect(lines.credit).toBe(0);
   });
 
+  it('a dog with a spaces-only name is listed as "Unnamed dog" (the database refuses a blank name)', () => {
+    const lines = nightLines([{ id: 'd1', name: '   ', nightRate: 55, dayRate: 35 }], [stay('b1', 'd1')], NIGHT, 50, false);
+    expect(lines.dogs).toEqual([{ name: 'Unnamed dog', rate: 55 }]);
+  });
+
+  it('the percentage is stored as a number even if the setting held text', () => {
+    const lines = nightLines(dogs, boardings, NIGHT, '65', false);
+    expect(lines.percentage).toBe(65);
+  });
+
   it('a dog with no name is still listed, as "Unnamed dog"', () => {
     const lines = nightLines([{ id: 'd1', name: '', nightRate: 55, dayRate: 35 }], [stay('b1', 'd1')], NIGHT, 50, true);
     expect(lines.dogs).toEqual([{ name: 'Unnamed dog', rate: 55 }]);
     expect(lines.dayDogs).toEqual([{ name: 'Unnamed dog', rate: 35 }]);
   });
 
-  it('a dog with no day rate counts $0 in the credit, as the daytime gross does', () => {
+  it('a dog object with no day rate at all counts $0, as calculateDaytimeGross does (the page reads a blank rate as NaN instead, which blocks the night)', () => {
     const lines = nightLines([{ id: 'd1', name: 'Rover', nightRate: 55 }], [stay('b1', 'd1')], NIGHT, 65, true);
     expect(lines.dayDogs).toEqual([{ name: 'Rover', rate: 0 }]);
     expect(lines.credit).toBe(0);

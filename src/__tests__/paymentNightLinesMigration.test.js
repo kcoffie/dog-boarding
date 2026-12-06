@@ -66,6 +66,11 @@ describe.skipIf(!existsSync(MIGRATION))('migration 034: a payment stores how eac
     expect(fn).toContain('if share + credit is distinct from (new.night_amounts ->> night)::numeric then');
   });
 
+  it('the helper can be run by signed-in users (the trigger runs as them), not anon', () => {
+    expect(sql).toContain('revoke execute on function payment_line_number(jsonb, text, text) from public, anon;');
+    expect(sql).toContain('grant execute on function payment_line_number(jsonb, text, text) to authenticated, service_role;');
+  });
+
   it('a number in the lines must be a JSON number, not text', () => {
     expect(sql).toContain("if jsonb_typeof(j -> field) is distinct from 'number' then");
   });

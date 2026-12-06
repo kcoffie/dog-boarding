@@ -14,8 +14,8 @@
 --   supabase/checks/034_payment_night_lines_check.sql -> "check 034: ALL PASS (rolled back)"
 -- Then merge, check:deploy, and reload every open Payroll tab: an old tab's payment has no
 -- night_lines and is refused (SQLSTATE QB004), with the error shown on the page.
--- 031's and 032's check scripts insert payments without lines, so after 034 they fail on QB004:
--- run them only before 034 (both read ALL PASS on production in November).
+-- 031's and 032's check scripts insert payments without lines: they switch this trigger off for
+-- their own run (rolled back with everything else), so they still pass after 034.
 --
 -- Rounding: the page rounds share and credit to the cent with Intl (payroll.js toCents) from a
 -- float; SQL works in exact decimals. They can differ on an exact half cent, so share and credit
@@ -50,7 +50,9 @@ BEGIN
   RETURN (j ->> field)::numeric;
 END;
 $$;
--- Left executable: the trigger runs as the signed-in user and calls it. It reads only its arguments.
+-- The trigger runs as the signed-in user and calls it, so signed-in users (not anon) may execute it.
+REVOKE EXECUTE ON FUNCTION payment_line_number(jsonb, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION payment_line_number(jsonb, text, text) TO authenticated, service_role;
 
 CREATE FUNCTION payment_night_lines_check() RETURNS trigger
 LANGUAGE plpgsql
