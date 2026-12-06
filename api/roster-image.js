@@ -30,6 +30,7 @@ import { getPictureOfDay, parseDateParam } from '../src/lib/pictureOfDay.js';
 import { decodeEntities } from '../src/lib/htmlUtils.js';
 import { formatSiteDate, bookingTime, timeStatus, siteNow } from '../src/utils/siteClock.js';
 import { countsForPay } from '../src/utils/bookingStatus.js';
+import { handlePayBreakdown, IMAGE_WIDTH as PAY_IMAGE_WIDTH } from '../src/lib/payBreakdown.js';
 
 export const config = { runtime: 'nodejs' };
 
@@ -940,6 +941,16 @@ export function buildWeekendLayout(arriving, departing, displayFri, displayMon) 
   );
 }
 
+/**
+ * Render the pay breakdown's element to PNG. No height is given: satori sizes it to the content.
+ * @param {object} element
+ * @returns {Promise<Buffer>}
+ */
+export async function renderPayBreakdown(element) {
+  const svg = await satori(element, { width: PAY_IMAGE_WIDTH, fonts: FONTS });
+  return new Resvg(svg, { fitTo: { mode: 'width', value: PAY_IMAGE_WIDTH } }).render().asPng();
+}
+
 // ---------------------------------------------------------------------------
 // HTTP handler
 // ---------------------------------------------------------------------------
@@ -947,6 +958,13 @@ export function buildWeekendLayout(arriving, departing, displayFri, displayMon) 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  // Pay breakdown (#314, REQ-046): a signed-in user's request, checked before and instead of the
+  // internal token (the browser never holds that token, REQ-656). Served here so it needs no new
+  // Vercel function, and it shares this function's fonts and hb.wasm.
+  if (req.query.kind === 'pay') {
+    return handlePayBreakdown(req, res, { render: renderPayBreakdown });
   }
 
   // Token auth — timingSafeEqual prevents timing attacks on the token value.

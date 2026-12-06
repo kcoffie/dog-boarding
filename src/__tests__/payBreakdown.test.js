@@ -1,0 +1,218 @@
+// @vitest-environment node
+/**
+ * Pay breakdown image (#314): what it says, drawn from the stored lines only; the real render
+ * (satori and resvg not mocked); and who may get it. Expected text worked out by hand.
+ * @requirements REQ-046
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import handler, { renderPayBreakdown } from '../../api/roster-image.js';
+import {
+  breakdownModel, buildPayBreakdownLayout, handlePayBreakdown, nightLabel, dayLabel, rate, percent, dogsText,
+} from '../lib/payBreakdown.js';
+
+const ID = '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f';
+const line = (over = {}) => ({
+  percentage: 65, dogs: [{ name: 'Rover', rate: 55 }, { name: 'Scout', rate: 50 }], gross: 105, share: 68.25,
+  dayDogs: [], dayGross: 0, credit: 0, ...over,
+});
+// Two nights: $68.25, then $35.75 + a $22.75 credit = $58.50. Total $126.75.
+const payment = (over = {}) => ({
+  id: ID, employee_id: 'e1', paid_date: '2099-06-20', amount: 126.75, deleted_at: null,
+  dates: ['2099-06-16', '2099-06-15'],
+  night_lines: {
+    '2099-06-15': line(),
+    '2099-06-16': line({ dogs: [{ name: 'Rover', rate: 55 }], gross: 55, share: 35.75,
+      dayDogs: [{ name: 'Rover', rate: 35 }], dayGross: 35, credit: 22.75 }),
+  },
+  ...over,
+});
+
+describe('REQ-046: what the breakdown says', () => {
+  it('nights in date order, each with its dogs, rates and gross × % = share', () => {
+    const m = breakdownModel(payment(), 'Alex');
+    expect(m.rows.map((r) => r.night)).toEqual(['Mon, Jun 15', 'Tue, Jun 16']);
+    expect(m.rows[0].dogs).toBe('Rover $55 · Scout $50');
+    expect(m.rows[0].sum).toBe('$105.00 × 65% = $68.25');
+  });
+
+  it('a "worked the next day" night shows its day rates and credit; a night without one shows none', () => {
+    const m = breakdownModel(payment(), 'Alex');
+    expect(m.rows[0].dayLine).toBeNull();
+    expect(m.rows[1].dayLine).toBe('+ worked the next day: Rover $35 = $35.00 × 65% = $22.75');
+  });
+
+  it('title, period, night count, total (the amount paid) and the day it was paid', () => {
+    const m = breakdownModel(payment(), 'Alex');
+    expect(m.title).toBe('Pay breakdown: Alex');
+    expect(m.period).toBe('Jun 15, 2099 – Jun 16, 2099');
+    expect(m.count).toBe('2 nights');
+    expect(m.total).toBe('Total $126.75');
+    expect(m.paid).toBe('Paid Jun 20, 2099');
+  });
+
+  it('one night: a single date and "1 night"', () => {
+    const m = breakdownModel(payment({ dates: ['2099-06-15'], amount: 68.25 }), 'Alex');
+    expect(m.period).toBe('Jun 15, 2099');
+    expect(m.count).toBe('1 night');
+  });
+
+  it('dates read as written, whatever the server\'s time zone', () => {
+    expect(nightLabel('2099-01-01')).toBe('Thu, Jan 1');
+    expect(dayLabel('2099-12-31')).toBe('Dec 31, 2099');
+  });
+
+  it('rates show as charged: whole dollars bare, cents when there are some; percentages as stored', () => {
+    expect(rate(55)).toBe('$55');
+    expect(rate(42.5)).toBe('$42.50');
+    expect(rate(1250)).toBe('$1250');
+    expect(percent(62.5)).toBe('62.5%');
+    expect(dogsText([])).toBe('No dogs');
+  });
+
+  it('the total is the payment\'s amount, with thousands separated', () => {
+    expect(breakdownModel(payment({ amount: 1234.5 }), 'Alex').total).toBe('Total $1,234.50');
+  });
+});
+
+describe('REQ-046: the image renders for real', () => {
+  const pngWidth = (png) => png.readUInt32BE(16);
+  const pngHeight = (png) => png.readUInt32BE(20);
+
+  it('is an 800 px wide PNG whose height grows with the nights', async () => {
+    const one = await renderPayBreakdown(buildPayBreakdownLayout(breakdownModel(payment({ dates: ['2099-06-15'] }), 'Alex')));
+    const two = await renderPayBreakdown(buildPayBreakdownLayout(breakdownModel(payment(), 'Alex')));
+    expect([...one.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(pngWidth(two)).toBe(800);
+    expect(pngHeight(two)).toBeGreaterThan(pngHeight(one));
+  });
+
+  it('a name holding markup characters renders without breaking the image', async () => {
+    const hostile = payment({ night_lines: { ...payment().night_lines, '2099-06-15': line({ dogs: [{ name: 'Bo </svg><b>&"', rate: 105 }] }) } });
+    const png = await renderPayBreakdown(buildPayBreakdownLayout(breakdownModel(hostile, '<Alex & "Co">')));
+    expect(pngWidth(png)).toBe(800);
+  });
+});
+
+describe('REQ-046: who gets the image', () => {
+  const res = () => {
+    const r = { headers: {}, statusCode: null, body: null };
+    r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
+    r.status = (c) => { r.statusCode = c; return r; };
+    r.json = (b) => { r.body = b; return r; };
+    r.send = (b) => { r.body = b; return r; };
+    return r;
+  };
+  const signedIn = vi.fn(async () => ({ ok: true, user: { id: 'u1', email: null } }));
+  // A fake Supabase client: the rows each table returns.
+  const fakeDb = (rows) => vi.fn(() => ({
+    from: (table) => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => rows[table] }) }),
+    }),
+  }));
+  const render = vi.fn(async () => Buffer.from('png-bytes'));
+  const req = (over = {}) => ({ method: 'GET', headers: { authorization: 'Bearer jwt-abc' }, query: { kind: 'pay', payment: ID }, ...over });
+
+  beforeEach(() => { render.mockClear(); signedIn.mockClear(); });
+
+  it('a signed-in user gets the PNG, never cached, read with their own token', async () => {
+    const db = fakeDb({ payments: { data: payment(), error: null }, employees: { data: { name: 'Alex' }, error: null } });
+    const r = res();
+    await handlePayBreakdown(req(), r, { render, verify: signedIn, db });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toBe('image/png');
+    expect(r.headers['cache-control']).toBe('private, no-store');
+    expect(r.headers['content-length']).toBe(9);
+    expect(db).toHaveBeenCalledWith('jwt-abc');
+    expect(signedIn).toHaveBeenCalledWith('Bearer jwt-abc');
+  });
+
+  it('draws the stored lines with the employee\'s name', async () => {
+    const db = fakeDb({ payments: { data: payment(), error: null }, employees: { data: { name: 'Alex' }, error: null } });
+    await handlePayBreakdown(req(), res(), { render, verify: signedIn, db });
+    expect(render).toHaveBeenCalledWith(buildPayBreakdownLayout(breakdownModel(payment(), 'Alex')));
+  });
+
+  it('an employee no longer readable is "Removed employee"', async () => {
+    const db = fakeDb({ payments: { data: payment(), error: null }, employees: { data: null, error: null } });
+    await handlePayBreakdown(req(), res(), { render, verify: signedIn, db });
+    expect(render).toHaveBeenCalledWith(buildPayBreakdownLayout(breakdownModel(payment(), 'Removed employee')));
+  });
+
+  it('not signed in: the sign-in check\'s status, nothing read, still not cached', async () => {
+    const db = fakeDb({});
+    const r = res();
+    await handlePayBreakdown(req(), r, { render, verify: async () => ({ ok: false, status: 401, error: 'Unauthorized' }), db });
+    expect(r.statusCode).toBe(401);
+    expect(db).not.toHaveBeenCalled();
+    expect(r.headers['cache-control']).toBe('private, no-store');
+  });
+
+  it('an ID that isn\'t a UUID is 400, before any read', async () => {
+    const db = fakeDb({});
+    const r = res();
+    await handlePayBreakdown(req({ query: { kind: 'pay', payment: "1' or '1'='1" } }), r, { render, verify: signedIn, db });
+    expect(r.statusCode).toBe(400);
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  it('no such payment, or a deleted one, is 404', async () => {
+    for (const data of [null, payment({ deleted_at: '2099-06-21T00:00:00Z' })]) {
+      const r = res();
+      await handlePayBreakdown(req(), r, { render, verify: signedIn, db: fakeDb({ payments: { data, error: null } }) });
+      expect(r.statusCode).toBe(404);
+    }
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it('a payment from before breakdowns were stored is 404, saying so', async () => {
+    const r = res();
+    await handlePayBreakdown(req(), r, { render, verify: signedIn, db: fakeDb({ payments: { data: payment({ night_lines: null }), error: null } }) });
+    expect(r.statusCode).toBe(404);
+    expect(r.body.error).toBe('This payment was made before breakdowns were saved, so it has none');
+  });
+
+  it('a read or render failure is 500, and the error never echoes the ID', async () => {
+    const failing = [
+      fakeDb({ payments: { data: null, error: { message: `boom ${ID}` } } }),
+      fakeDb({ payments: { data: payment(), error: null }, employees: { data: null, error: { message: 'boom' } } }),
+    ];
+    for (const db of failing) {
+      const r = res();
+      await handlePayBreakdown(req(), r, { render, verify: signedIn, db });
+      expect(r.statusCode).toBe(500);
+      expect(JSON.stringify(r.body)).not.toContain(ID);
+    }
+    const r = res();
+    const db = fakeDb({ payments: { data: payment(), error: null }, employees: { data: { name: 'Alex' }, error: null } });
+    await handlePayBreakdown(req(), r, { render: async () => { throw new Error(ID); }, verify: signedIn, db });
+    expect(r.statusCode).toBe(500);
+    expect(r.body).toEqual({ error: 'The image could not be made' });
+  });
+
+  describe('through api/roster-image.js', () => {
+    const saved = { ...process.env };
+    beforeEach(() => {
+      process.env.INTERNAL_API_TOKEN = 'internal-token-123';
+      process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
+      process.env.VITE_SUPABASE_ANON_KEY = 'anon-key';
+    });
+    afterEach(() => { process.env = { ...saved }; vi.unstubAllGlobals(); });
+
+    it('the internal token does not open a breakdown: with no signed-in user it is 401', async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      const r = res();
+      await handler({ method: 'GET', headers: {}, query: { kind: 'pay', payment: ID, token: 'internal-token-123' } }, r);
+      expect(r.statusCode).toBe(401);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(r.headers['cache-control']).toBe('private, no-store');
+    });
+
+    it('without kind=pay, the roster still needs the internal token', async () => {
+      const r = res();
+      await handler({ method: 'GET', headers: { authorization: 'Bearer jwt-abc' }, query: { date: '2099-06-15' } }, r);
+      expect(r.statusCode).toBe(401);
+      expect(r.body).toEqual({ error: 'Unauthorized' });
+    });
+  });
+});

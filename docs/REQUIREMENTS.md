@@ -492,7 +492,7 @@ Marking dates as paid updates both payment history and outstanding balance.
 ---
 
 ### REQ-045: Pay Breakdown Stored With Each Payment
-**Added:** v1.4 (#314) | **Status:** In Progress
+**Added:** v1.4 (#314) | **Status:** Complete
 
 Each payment stores how every night was priced, so a breakdown can be shown for it at any time and always matches what was paid.
 
@@ -504,6 +504,23 @@ Each payment stores how every night was priced, so a breakdown can be shown for 
 - Payments made before 034 have no lines and show no breakdown
 
 **Tests:** `src/__tests__/utils/payroll.test.js`, `src/__tests__/utils/nightLines.test.js`, `src/__tests__/paymentNightLinesMigration.test.js`
+
+---
+
+### REQ-046: Pay Breakdown Image
+**Added:** v1.4 (#314) | **Status:** Complete
+
+A payment's breakdown is one picture the owner can print, share from her phone or download, any time after the payment. The app never sends it anywhere.
+
+**Acceptance Criteria:**
+- Payment History shows a Breakdown button on each payment that has stored lines (REQ-045); older payments show none
+- The picture shows the employee, the period, each night with its dogs and rates and gross × percentage = share, a "worked the next day" line with its day rates and credit where there is one, the number of nights, the total paid and the day it was paid
+- It is drawn only from the stored lines: no pricing on the server, so it never changes
+- Only a signed-in user can get it; the payment is read with that user's own token; the internal token does not open it; the response is never cached
+- A deleted payment, an unknown one, or one without stored lines gets no picture, with the reason shown; an ID that isn't a UUID is refused before any read; errors never echo the ID
+- Print prints only the picture; Share is offered only where the browser can share a file, and hands over the PNG; Download saves it as `pay-breakdown-<employee>-<first night>.png`
+
+**Tests:** `src/__tests__/payBreakdown.test.js`, `src/__tests__/payBreakdownUi.test.jsx`
 
 ---
 
