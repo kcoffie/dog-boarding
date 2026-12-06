@@ -64,6 +64,11 @@ describe('REQ-045: nightLines, how a night is priced', () => {
     expect(lines.dogs).toEqual([{ name: 'Unnamed dog', rate: 55 }]);
   });
 
+  it('a dog with no name field at all is listed as "Unnamed dog"', () => {
+    const lines = nightLines([{ id: 'd1', nightRate: 55, dayRate: 35 }], [stay('b1', 'd1')], NIGHT, 50, false);
+    expect(lines.dogs).toEqual([{ name: 'Unnamed dog', rate: 55 }]);
+  });
+
   it('the percentage is stored as a number even if the setting held text', () => {
     const lines = nightLines(dogs, boardings, NIGHT, '65', false);
     expect(lines.percentage).toBe(65);

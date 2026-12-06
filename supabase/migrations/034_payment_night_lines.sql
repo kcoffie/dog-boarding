@@ -22,6 +22,9 @@
 -- are checked to within half a cent (plus float noise), not recomputed. The amount paid is
 -- checked exactly: share + credit must equal the night's night_amounts.
 --
+-- Trigger on (expect 'O'; 031's and 032's checks switch it off inside their own rolled-back run):
+--   SELECT tgenabled FROM pg_trigger WHERE tgname = 'payments_night_lines';
+--
 -- Drift check, any time after (expect 0 rows): a live payment made after 034 with no lines.
 --   SELECT id FROM payments WHERE deleted_at IS NULL AND night_lines IS NULL
 --     AND created_at > '<when 034 ran>';
