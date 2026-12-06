@@ -132,25 +132,28 @@ describe('REQ-046: the viewer', () => {
 describe('REQ-046: Print prints only the picture', () => {
   const fakeWindow = () => {
     const listeners = {};
-    return {
+    const win = {
       document,
+      seen: undefined,
       print: vi.fn(() => {
         // While the print sheet is up, the page holds a print-only copy of the picture.
-        const copy = document.getElementById(PRINT_ID);
-        fakeWindow.seen = copy?.querySelector('img')?.getAttribute('src');
+        win.seen = document.getElementById(PRINT_ID)?.querySelector('img')?.getAttribute('src');
       }),
       addEventListener: vi.fn((name, fn) => { listeners[name] = fn; }),
       fire: (name) => listeners[name]?.(),
     };
+    return win;
   };
 
   it('adds a print-only copy of the image, hides the rest of the page when printing, and prints at once', () => {
     const win = fakeWindow();
     printImage('blob:breakdown-1', win);
     expect(win.print).toHaveBeenCalledTimes(1);
-    expect(fakeWindow.seen).toBe('blob:breakdown-1');
+    expect(win.seen).toBe('blob:breakdown-1');
     const css = document.getElementById(PRINT_ID).querySelector('style').textContent;
     expect(css).toContain('@media print');
+    // The rest of the page leaves the layout, so no blank pages follow the picture.
+    expect(css).toContain(`body > :not(#${PRINT_ID}) { display: none !important; }`);
     expect(css).toContain('body * { visibility: hidden !important; }');
     expect(css).toContain(`#${PRINT_ID}, #${PRINT_ID} * { visibility: visible !important; }`);
     win.fire('afterprint');

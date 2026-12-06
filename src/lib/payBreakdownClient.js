@@ -47,6 +47,7 @@ export function printImage(url, win = window) {
     #${PRINT_ID} { display: none; }
     @media print {
       @page { margin: 12mm; }
+      body > :not(#${PRINT_ID}) { display: none !important; }
       body * { visibility: hidden !important; }
       #${PRINT_ID}, #${PRINT_ID} * { visibility: visible !important; }
       #${PRINT_ID} { display: block; position: absolute; left: 0; top: 0; width: 100%; }
