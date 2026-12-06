@@ -96,3 +96,26 @@ Must 2, should 4, nit 1. What changes:
 - **Q5: rebuild from today's data, or store the lines at payment time?** Storing means a `night_lines` jsonb on each payment (the dogs, rates, percentage and credit per night). A database check makes its sums equal `night_amounts`. The image is drawn only from what was stored. **Recommended:** no drift and no 409s, and the endpoint needs no pricing rule and nothing loaded in Node. Payments that already exist have none: on 12-06 there were 2 payment rows and 0 live. Its cost: a migration (Kate runs it, with a check script) and a change to the guarded payment insert (#370/#389), so it goes through the pay-rule process (design note, DB guard, check).
 - **Q6: a "for all dates" percentage change after payments exist.** With Q5's stored lines it no longer affects breakdowns. Should it still be blocked once a payment exists? Recommended: leave it (no breakdown depends on it).
 
+
+## Kate's decisions (2026-12-06): all recommended
+Q1 from a recorded payment only · Q2 plain, no business name · Q3 each dog with its rate, then gross × % · Q4 superseded by Q5 · **Q5 store the lines at Mark as Paid** · Q6 leave the "for all dates" percentage change as it is · the boarding row cap (Inbox) is fixed inside #314, with a `check:daily` warn at 800.
+
+Kate also asked (12-06) whether "private" stops her looking at a breakdown later. It doesn't. "Private" means no public URL and no cached copy. The Breakdown button on a payment redraws it any time, identical, from the stored lines.
+
+## Build, as decided (this replaces "Where the numbers come from" and "Code changes" above)
+**Stored lines.** `payments.night_lines jsonb`, one entry per paid night, written by the Payroll page in the same insert as `night_amounts`:
+```
+"2099-06-15": { "percentage": 65, "dogs": [{ "name": "…", "rate": 55 }], "gross": 55, "share": 35.75,
+                "dayDogs": [{ "name": "…", "rate": 35 }], "dayGross": 35, "credit": 22.75 }
+```
+- The page builds each night once, in `nightBreakdown()` (`calculations.js`, from `nightStays`). The amount it pays (`night_amounts`) and the lines it stores come from that one object, so they can't disagree.
+- **Database guard (migration 034, its own trigger; 031/032's functions are untouched):** a new payment must carry `night_lines` with exactly its nights. Per night:
+  - the percentage is 0–100;
+  - each dog has a name and a rate ≥ 0, and `gross` is the sum of the rates (the same for `dayDogs` and `dayGross`);
+  - `share` and `credit` are whole cents within half a cent of gross × % and dayGross × % (JS and SQL may round an exact half differently);
+  - `credit` is 0 with no day dogs unless the night is in `following_day_nights`;
+  - **share + credit = that night's `night_amounts`**.
+  Payments from before 034 keep `night_lines` NULL and get no image ("made before breakdowns were saved"). On 12-06 the only 2 payment rows were both deleted. 032's update rule already compares the whole row, so stored lines can never change.
+- **Image:** `api/roster-image.js?kind=pay&payment=<uuid>` (no new function). It checks the user's sign-in, reads the payment and the employee's name with the caller's token, and draws only from `night_lines`: no pricing on the server and nothing extra loaded in Node. It sends `Cache-Control: private, no-store`, returns 404 for a deleted payment or one with no lines, and 400 for an ID that isn't a UUID.
+- **Payroll page:** a Breakdown button on each payment opens a viewer that fetches the PNG and offers Print, Share (`canShare`, then `share` in the tap) and Download.
+- **Order:** PR 1 = migration 034 + check script + the page writing `night_lines`. Kate runs 034 and its check, then merges; an old tab's insert without lines is refused, so reload Payroll. PR 2 = the image and the viewer, tried on a `preview/**` branch first. PR 3 = the boarding row cap (all rows loaded in pages, plus the `check:daily` warn at 800).
