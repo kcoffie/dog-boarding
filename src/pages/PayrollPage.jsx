@@ -4,7 +4,7 @@ import DateNavigator from '../components/DateNavigator';
 import DeletePaymentDialog from '../components/DeletePaymentDialog';
 import PaymentDialog from '../components/PaymentDialog';
 import { getDateRange, businessTodayDate, daysBetween, toDateStr } from '../utils/dateUtils';
-import { calculateDaytimeGross, calculateGross, calculateNet } from '../utils/calculations';
+import { nightLines } from '../utils/calculations';
 import { buildOutstanding } from '../utils/payroll';
 import { deletedLine } from '../utils/paidNights';
 
@@ -59,15 +59,13 @@ export default function PayrollPage() {
   const daysDiff = daysBetween(startDate, endDate) + 1;
   const dates = getDateRange(startDate, daysDiff);
 
-  // Daytime follow-on credit for a night date: sum day rates of the dogs boarded that night × net%
-  const computeDaytimeNet = (dateStr) => {
-    const a = nightAssignments.find(x => x.date === dateStr);
-    if (!a?.workedFollowingDay) return 0;
-    return calculateNet(calculateDaytimeGross(dogs, boardings, dateStr), getNetPercentageForDate(dateStr));
-  };
+  const workedFollowingDay = (night) => !!nightAssignments.find((x) => x.date === night)?.workedFollowingDay;
 
-  // Calculate net for a specific date
-  const calculateDayNet = (dateStr) => calculateNet(calculateGross(dogs, boardings, dateStr), getNetPercentageForDate(dateStr));
+  // How a night is priced: its dogs and rates, the share, and the daytime follow-on credit (day
+  // rates of the dogs boarded that night × net%, only with "worked following day"). The amount paid
+  // and the lines stored with the payment come from this one object (#314).
+  const linesFor = (night) =>
+    nightLines(dogs, boardings, night, getNetPercentageForDate(night), workedFollowingDay(night));
 
   // Format dates into ranges
   const formatDateRanges = (dateStrings) => {
@@ -115,9 +113,10 @@ export default function PayrollPage() {
   const { outstanding, notices } = buildOutstanding({
     dates,
     assigneeFor: getNightAssignment,
-    nightNet: calculateDayNet,
-    daytimeNet: computeDaytimeNet,
-    followingDayFor: (night) => !!nightAssignments.find((x) => x.date === night)?.workedFollowingDay,
+    nightNet: (night) => linesFor(night).share,
+    daytimeNet: (night) => linesFor(night).credit,
+    followingDayFor: workedFollowingDay,
+    linesFor,
     payments,
   });
   const outstandingEmployees = Object.keys(outstanding).sort();
@@ -162,6 +161,8 @@ export default function PayrollPage() {
         nights: sortedDates.length,
         dates: sortedDates,
         nightAmounts,
+        // How each paid night was priced, for the pay breakdown (#314). The database checks it adds up.
+        nightLines: Object.fromEntries(sortedDates.map((d) => [d, payData?.nightLines?.[d]])),
         // What this page priced with "worked following day": the database refuses the payment if
         // a tick changed since (#389, Q3).
         followingDayNights: (payData?.followingDayNights || []).filter((d) => sortedDates.includes(d)),

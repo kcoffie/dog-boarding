@@ -292,7 +292,8 @@ WHERE status = 'processing'
   WHERE id = '…';
   ```
   A plain `DELETE FROM payments` is refused for every role. The emergency hard delete (test data only, never a real payment) is in the migration's comments.
-- **After any migration that touches `payments`, `payment_nights`, `night_assignments` or `employees`:** re-run both `supabase/checks/031_payment_nights_check.sql` and `supabase/checks/032_paid_nights_locked_check.sql`. Each must read `ALL PASS (rolled back)`. A later migration that drops or replaces one of these triggers would otherwise switch a rule off silently.
+- **After any migration that touches `payments`, `payment_nights`, `night_assignments` or `employees`:** re-run `supabase/checks/031_payment_nights_check.sql`, `supabase/checks/032_paid_nights_locked_check.sql` and then `supabase/checks/034_payment_night_lines_check.sql`, in that order, each as **one run** in the SQL editor, when nobody is on Payroll (031's and 032's checks briefly lock `payments`). Each must read `ALL PASS (rolled back)`. A later migration that drops or replaces one of these triggers would otherwise switch a rule off silently. (031's and 032's checks switch 034's trigger off for their own run, which the closing error rolls back, so they still test their own rules. 034's check runs last because it would catch that trigger left off; so would this, which must return `O`: `SELECT tgenabled FROM pg_trigger WHERE tgname = 'payments_night_lines';`)
+- **"night …: share + credit … is not the amount paid", "night_lines must be an object…" or another message naming `night_lines`** (#314, migration 034): the database refused a payment whose stored breakdown didn't add up. Nothing was saved. An open tab from before #314 shipped sends no breakdown: reload the page and pay again. If it happens after a reload, note the text and report it as a bug (roster/pay).
 
 ### Deploying #370 (migration 031), once
 1. Kate runs `supabase/migrations/031_payment_nights.sql` (after its two pre-checks: 0 payments, `dates` is `date[]`).
@@ -314,6 +315,14 @@ WHERE status = 'processing'
 2. Right after, Kate runs `supabase/checks/033_booking_status_check.sql` as one run (before 4:05pm San Francisco time, when the nightly sync runs). It must start `check 033: ALL PASS (rolled back)`. Its INFO lines are counts to read, not tests.
 3. Merge, then `npm run check:deploy`. The old code may run between steps 1 and 3: it only ever writes `confirmed`, `pending` or `canceled`, which the new constraint accepts, so nothing breaks.
 4. The next morning: the declined booking is cancelled with reason `declined_on_site`, it has a `booking_status_changes` row, and the `sync-reconcile` alert names it. Gross for its nights drops by its rate a night.
+
+### Deploying #314 (migration 034), once
+1. Kate runs `supabase/migrations/034_payment_night_lines.sql`.
+2. Kate runs `supabase/checks/031_payment_nights_check.sql`, then `supabase/checks/032_paid_nights_locked_check.sql`, then `supabase/checks/034_payment_night_lines_check.sql` last, each as one run. Each must start `check 03x: ALL PASS (rolled back)`. Then `SELECT tgenabled FROM pg_trigger WHERE tgname = 'payments_night_lines';` must return `O` (the trigger is on).
+   **From step 1 until step 4, don't pay anyone.** Every open tab runs the old code, which sends no breakdown, so each payment it makes is refused (nothing is saved, and the page shows the error). If the Vercel deploy is held up (deploy quota), Payroll can't record pay until it ships: run 034 when no payment is due that day.
+3. Merge, then `npm run check:deploy`.
+4. Reload every open tab of the app.
+5. Re-run the Payroll step of the Phase 1 script (private notes): pay a night, then check its stored breakdown (Kate, SQL editor): `SELECT night_lines FROM payments ORDER BY created_at DESC LIMIT 1;` shows that night's dogs, rates, percentage and share.
 
 ## Manual operations
 

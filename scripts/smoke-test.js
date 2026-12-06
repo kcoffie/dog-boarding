@@ -36,6 +36,18 @@ const cleanup = {
 let testsPassed = 0;
 let testsFailed = 0;
 
+// How each night was priced (#314, migration 034): the database refuses a payment without it. A
+// synthetic dog at twice the night's amount and 50% gives exactly that amount; a $0 night has no dogs.
+const smokeLines = (nightAmounts) => Object.fromEntries(Object.entries(nightAmounts).map(([night, amount]) => [night, {
+  percentage: 50,
+  dogs: amount ? [{ name: 'zz-smoke-dog', rate: amount * 2 }] : [],
+  gross: amount * 2,
+  share: amount,
+  dayDogs: [],
+  dayGross: 0,
+  credit: 0,
+}]));
+
 async function test(name, fn) {
   try {
     await fn();
@@ -209,6 +221,7 @@ async function runSmokeTests() {
         dates: ['2099-01-15', '2099-01-16', '2099-01-17'],
         // Each night's own amount, adding up to `amount` (#370, migration 031)
         night_amounts: { '2099-01-15': 0.01, '2099-01-16': 0, '2099-01-17': 0 },
+        night_lines: smokeLines({ '2099-01-15': 0.01, '2099-01-16': 0, '2099-01-17': 0 }),
         paid_date: '2099-01-20',
         user_id: user.id,  // This was the bug!
       }])
@@ -233,6 +246,7 @@ async function runSmokeTests() {
     if (!data.dates) throw new Error('Payment missing dates array');
     if (!data.paid_date) throw new Error('Payment missing paid_date');
     if (data.nights !== 3) throw new Error('Payment nights mismatch');
+    if (data.night_lines?.['2099-01-15']?.share !== 0.01) throw new Error('Payment missing its stored breakdown (night_lines, #314)');
   });
 
   await test('A paid night cannot be paid again (#370, 23505)', async () => {
@@ -246,6 +260,7 @@ async function runSmokeTests() {
         nights: 1,
         dates: ['2099-01-16'],
         night_amounts: { '2099-01-16': 0 },
+        night_lines: smokeLines({ '2099-01-16': 0 }),
         paid_date: '2099-01-20',
         user_id: user.id,
       }])

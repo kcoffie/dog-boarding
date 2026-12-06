@@ -12,6 +12,17 @@
 -- @requirements REQ-041
 
 CREATE TEMP TABLE check_031 (n serial, name text, outcome text) ON COMMIT DROP;
+
+-- Since migration 034 (#314) a new payment must carry night_lines. This check is about 031's own
+-- rules, so 034's trigger is switched off for this run only: the closing error rolls that back with
+-- everything else. 034's own check covers it. Before 034 there is no such trigger and this does nothing.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'payments_night_lines' AND tgrelid = 'public.payments'::regclass) THEN
+    ALTER TABLE payments DISABLE TRIGGER payments_night_lines;
+  END IF;
+END;
+$$;
 GRANT ALL ON check_031 TO authenticated, anon;
 GRANT USAGE ON SEQUENCE check_031_n_seq TO authenticated, anon;
 

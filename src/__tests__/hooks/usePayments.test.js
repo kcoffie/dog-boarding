@@ -504,6 +504,27 @@ describe('REQ-041, REQ-044: usePayments Hook - Mark as Paid & Payment Flow', () 
       await waitFor(() => expect(result.current.loading).toBe(false));
       expect(result.current.payments[0].nightAmounts).toEqual({ '2025-01-01': 50, '2025-01-02': 50, '2025-01-03': 50 });
     });
+
+    /** @requirements REQ-045 */
+    it('sends night_lines with the payment (#314)', async () => {
+      const lines = { '2026-10-16': { percentage: 65, dogs: [{ name: 'Rover', rate: 215 }], gross: 215, share: 139.75, dayDogs: [], dayGross: 0, credit: 0 } };
+      const { result } = renderHook(() => usePayments(mockEmployees));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      await act(async () => { await result.current.addPayment({ ...pay, nightLines: lines }); });
+      expect(mockInsertData.capturedData[0].night_lines).toEqual(lines);
+    });
+
+    /** @requirements REQ-045 */
+    it('reads each payment\'s night lines, and null for a payment made before they were stored (#314)', async () => {
+      const lines = { '2025-01-01': { percentage: 50, dogs: [], gross: 0, share: 0, dayDogs: [], dayGross: 0, credit: 0 } };
+      mockData.payments[0].night_lines = lines;
+      // A second payment from before migration 034: the column is null.
+      mockData.payments.push({ ...mockData.payments[0], id: 'payment-old', night_lines: null });
+      const { result } = renderHook(() => usePayments(mockEmployees));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.payments[0].nightLines).toEqual(lines);
+      expect(result.current.payments.find((p) => p.id === 'payment-old').nightLines).toBeNull();
+    });
   });
   describe('#389: a deleted payment is kept as history, and readers skip it', () => {
     const deletedRow = {

@@ -224,6 +224,51 @@ describe('REQ-041: Mark as Paid (#370)', () => {
       await waitFor(() => expect(screen.queryByText('Pay Nick')).not.toBeInTheDocument());
     });
 
+    /** @requirements REQ-045 */
+    it('the payment stores how the night was priced: Luna $100 × 65% = $65.00, no credit (#314)', async () => {
+      const data = pageData();
+      useData.mockReturnValue(data);
+      render(<PayrollPage />);
+      fireEvent.click(screen.getByText('Mark as Paid'));
+      fireEvent.click(screen.getByText('Confirm Payment'));
+      await waitFor(() => expect(data.addPayment).toHaveBeenCalledTimes(1));
+      expect(data.addPayment.mock.calls[0][0].nightLines).toEqual({
+        [night]: {
+          percentage: 65, dogs: [{ name: 'Luna', rate: 100 }], gross: 100, share: 65,
+          dayDogs: [], dayGross: 0, credit: 0,
+        },
+      });
+    });
+
+    /** @requirements REQ-045 */
+    it('only the nights ticked are stored; a "worked following day" night carries its credit (#314)', async () => {
+      // Two nights for Nick. The earlier one: Luna $100 at 60% = $60, worked the next day with a $30 day
+      // rate: $18. The later one: $100 at 60% = $60. Untick the later one.
+      const first = iso(6);
+      const data = pageData({
+        dogs: [{ id: '1', name: 'Luna', nightRate: 100, dayRate: 30, active: true }],
+        boardings: [{ id: 'b1', dogId: '1', arrivalDateTime: `${first}T14:00:00Z`, departureDateTime: `${iso(4)}T10:00:00Z` }],
+        nightAssignments: [{ date: first, employeeName: 'Nick', workedFollowingDay: true }],
+        getNetPercentageForDate: () => 60,
+        getNightAssignment: (date) => (date === first || date === night ? 'Nick' : ''),
+      });
+      useData.mockReturnValue(data);
+      render(<PayrollPage />);
+      fireEvent.click(screen.getByText('Mark as Paid'));
+      untick(1);
+      fireEvent.click(screen.getByText('Confirm Payment'));
+      await waitFor(() => expect(data.addPayment).toHaveBeenCalledTimes(1));
+      const sent = data.addPayment.mock.calls[0][0];
+      expect(sent.dates).toEqual([first]);
+      expect(sent.nightAmounts).toEqual({ [first]: 78 });
+      expect(sent.nightLines).toEqual({
+        [first]: {
+          percentage: 60, dogs: [{ name: 'Luna', rate: 100 }], gross: 100, share: 60,
+          dayDogs: [{ name: 'Luna', rate: 30 }], dayGross: 30, credit: 18,
+        },
+      });
+    });
+
     it('a refused save whose refresh leaves nothing to pay closes the box and shows the error on the page', async () => {
       let data = pageData();
       data.addPayment = vi.fn(async () => {
