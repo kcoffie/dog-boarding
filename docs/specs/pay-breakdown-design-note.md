@@ -1,0 +1,83 @@
+# Design note: pay breakdown image per employee (#314)
+
+**Status:** draft for the architect, 2026-12-06. Due Fri 12-18 (high).
+
+## Problem
+After a pay period the owner tells each overnight employee what they're being paid and how. Nothing in the app shows it today: the Payroll page has a total per employee and a date list. Acceptance criterion 2 (UAT plan) asks for one page per employee that shows which nights, which dogs, the rates and the percentage, and the total. It must print cleanly, and the owner must be able to send **the same picture** to the employee's phone **from her own phone**. The app never sends it, since a message from the app would be tied to the owner's business. The employee should understand it without anyone explaining.
+
+Constraints:
+- **One calculation** (#342, #432): the breakdown adds no money rule. Nights and rates come from `nightStays()` / `nightRate()`. The percentage comes from the same by-date rule the Payroll page uses. Cents come from `toCents()`.
+- **The booking site is the source of truth**: nothing on the breakdown can be edited by hand.
+- **The repo is public**: no client data in code, tests or fixtures.
+
+## Options
+1. **A printable page in the app, with no image.** A breakdown view per employee in HTML with print CSS. On a phone, the owner sends a screenshot. *For:* no endpoint, no dependency. *Against:* the picture isn't one picture. A screenshot depends on her phone's screen and cuts off a long period, and paper and phone show different layouts.
+2. **A PNG rendered on the server, the roster image's pipeline** (satori 0.33.5 → resvg, Inter fonts, `hb.wasm`, all already in production). A signed-in user's request makes `GET /api/pay-breakdown-image?payment=<id>`. The app fetches it as a blob and shows it with **Print**, **Share** (Web Share API with a file, which iOS Safari and Android Chrome support) and **Download** as the fallback. *For:* one picture for paper and phone, made the way the roster is made. The server reads the numbers from the database, not from the browser. *Against:* a new endpoint, and the calculation's import chain has to load in Node (below).
+3. **A PNG rendered in the browser** (satori and resvg-wasm loaded on demand). *For:* the same picture with no endpoint. *Against:* about 2–3 MB of wasm and fonts in the client, and a second render setup to keep in step with the roster's (satori's pin, #416).
+
+## Choice: 2
+It gives one picture and reuses the pipeline we already run and watch. It adds no new secret and no new table.
+
+### Where the numbers come from: a recorded payment
+The image is made from a **payment row**: its `dates`, `night_amounts`, `following_day_nights`, employee, `paid_date`. Paid nights are locked: their employee, their "worked following day" tick and their clear are refused (#389). So the total printed is the amount paid, to the cent, from the row that recorded it.
+
+For each night the server rebuilds the lines from today's data, through the same functions the Payroll page uses:
+- the dogs that stayed that night, with each dog's night rate: `nightStays(dogs, boardings, night)`;
+- the night's gross, the percentage for that date (by-date rule) and the night's share: `calculateNet` → `toCents`;
+- the daytime follow-on credit, if that night is in the payment's `following_day_nights` (stored and checked by migration 032), from `calculateDaytimeGross`;
+- the night amount = night share + daytime credit, each rounded first (Q2, #370).
+
+**Check before drawing:** each night's rebuilt amount must equal `night_amounts[night]`. If any night differs, there is **no image**. The endpoint returns 409 with the nights that differ ("Dec 3: paid $41.60, today $48.10"), and the app shows them. A difference means a booking changed on the site after the night was paid, and that is a pay question for the owner, not something a picture can hide. (Surfacing it elsewhere, such as in `check:daily`, is a separate item for the Inbox.)
+
+A **soft-deleted** payment gets no image (404).
+
+### What the image shows (synthetic example)
+```
+Pay breakdown: Alex                      Nov 16 – Nov 29, 2026
+──────────────────────────────────────────────────────────────
+Sun Nov 16   Biscuit $55 · Pepper $60            $115 × 65% = $74.75
+Mon Nov 17   Biscuit $55                          $55 × 65% = $35.75
+             + worked the next day: Biscuit day $35 × 65% = $22.75
+…
+──────────────────────────────────────────────────────────────
+9 nights                                         Total $512.40
+Paid Nov 30, 2026
+```
+- Dog names only. No client names, addresses or booking IDs.
+- A dog's rate is the booking's price when it has one. That is the rate pay used.
+- 800 px wide, like the roster. The height grows with the nights (about 30 px a night, about 1,000 px for 30 nights). That's legible on a phone and fits one printed page up to about 30 nights. Printing scales it to the page width.
+
+### Code changes
+- **Node-loadable calculation:** `calculations.js` imports `./dateUtils` and `./bookingStatus` without `.js`, so plain Node and the Vercel function can't load it. Add the extensions (Vite doesn't care). The by-date percentage rule moves out of `useSettings.js` into an import-free `netPercentage.js` used by both (#432's direction, no new math).
+- `src/lib/payBreakdown.js`: pure. It takes payment + dogs + boardings + settings + day stays and returns the lines, or the nights that differ. Its tests use hand-worked expected values.
+- `api/pay-breakdown-image.js`: `verifyUser` (REQ-656), a service-role read of named columns only (never `select('*')`), `payBreakdown`, satori → PNG. `vercel.json`: `includeFiles` `hb.wasm`, as roster-image has. The layout helpers are shared with `roster-image.js` only where that's trivial; the roster's file isn't refactored.
+- Payroll page: a **Breakdown** button on each payment in the history. It opens the image with Print / Share / Download.
+- Functions: 13 deploy today on Hobby. This adds one; the architect should confirm the current Hobby limit.
+
+## What breaks
+- **A booking changes after its night was paid:** the night differs, so there's no image and the app shows which night and by how much (above).
+- **Percentage history edited for a paid date:** the same thing (it differs).
+- **A dog renamed on the site:** the image shows today's name. The amount still checks.
+- **The image function crashes** (satori/wasm, #416's class): the app shows "couldn't make the image" with the status. Nothing is sent and nothing else depends on it. `check:deploy` could also fetch one image of a synthetic payment, but there is no synthetic payment in production, so no.
+- **A very long period** (more than 40 nights): a tall image, and print may run to two pages. Acceptable; the pay period is about two weeks.
+- **Share not supported** (desktop Firefox): Download instead.
+
+## Threat
+- No new secret. A signed-in user's Supabase token is checked by `verifyUser`. Without one it returns 401, and it never takes `INTERNAL_API_TOKEN` (the browser must never hold it).
+- What a signed-in user can see: the same data the Payroll page already shows them. No widening.
+- The image holds an employee's name, dog names and pay. It leaves the app only when the owner shares it.
+- The payment ID comes from the query string; the response never echoes it back into an error.
+
+## How we'll know it's working
+- The owner prints one and sends one (acceptance criterion 2); the employee's questions are noted (UAT feedback).
+- Tests: `payBreakdown` against hand-worked periods (one night, following-day credit, a booking price that differs from the dog's rate, a percentage change mid-period, a night that differs, a deleted payment); the handler's 401 / 404 / 409 / 200.
+
+## How we'll know when it isn't
+- It's on-demand, with no schedule, so no ops-watch rule: a failure is in front of the person who pressed the button, with the reason.
+- A 409 is the signal it was built to give: a paid night no longer matches the booking site.
+
+## Decisions for Kate
+- **Q1 When:** from a recorded payment only (recommended: the printed total is what was paid, and paid nights are locked). Or also a preview from Outstanding before Mark as Paid.
+- **Q2 Branding:** a plain image with no business name (recommended, since it's the owner's to send). Or the business's name and colours, as the roster has.
+- **Q3 Detail per night:** each dog with its rate, then the night's gross × % (recommended, as above). Or a dog count and the night's gross only.
+- **Q4 Night that differs:** no image, and show which nights (recommended). Or draw it with the paid amount and mark the night.
