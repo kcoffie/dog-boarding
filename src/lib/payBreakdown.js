@@ -95,17 +95,17 @@ export function buildPayBreakdownLayout(model) {
     backgroundColor: i % 2 === 0 ? '#ffffff' : COLORS.band, borderBottom: `1px solid ${COLORS.rule}`,
   },
   h('div', { display: 'flex', flexDirection: 'row', alignItems: 'flex-start' },
-    h('div', { display: 'flex', width: 130, fontWeight: 700, fontSize: 18, color: COLORS.text }, r.night),
-    h('div', { display: 'flex', flex: 1, flexWrap: 'wrap', fontSize: 18, color: COLORS.text, paddingRight: 12 }, r.dogs),
-    h('div', { display: 'flex', fontSize: 18, color: COLORS.text }, r.sum)),
+    h('div', { display: 'flex', width: 130, flexShrink: 0, fontWeight: 700, fontSize: 18, color: COLORS.text }, r.night),
+    h('div', { display: 'flex', flex: 1, minWidth: 0, flexWrap: 'wrap', fontSize: 18, color: COLORS.text, paddingRight: 12 }, r.dogs),
+    h('div', { display: 'flex', flexShrink: 0, fontSize: 18, color: COLORS.text }, r.sum)),
   r.dayLine && h('div', { display: 'flex', paddingLeft: 130, paddingTop: 4, fontSize: 16, color: COLORS.muted }, r.dayLine));
 
   return h('div', {
     display: 'flex', flexDirection: 'column', width: IMAGE_WIDTH, backgroundColor: '#ffffff', fontFamily: 'Inter',
   },
   h('div', { display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', padding: '24px 24px 16px', borderBottom: `2px solid ${COLORS.accent}` },
-    h('div', { display: 'flex', fontSize: 28, fontWeight: 700, color: COLORS.accent }, model.title),
-    h('div', { display: 'flex', fontSize: 18, color: COLORS.muted }, model.period)),
+    h('div', { display: 'flex', flex: 1, minWidth: 0, flexWrap: 'wrap', fontSize: 28, fontWeight: 700, color: COLORS.accent, paddingRight: 16 }, model.title),
+    h('div', { display: 'flex', flexShrink: 0, fontSize: 18, color: COLORS.muted }, model.period)),
   model.rows.map(row),
   h('div', { display: 'flex', flexDirection: 'row', justifyContent: 'space-between', padding: '16px 24px 4px' },
     h('div', { display: 'flex', fontSize: 20, color: COLORS.text }, model.count),

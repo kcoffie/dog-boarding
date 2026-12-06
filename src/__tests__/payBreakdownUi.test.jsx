@@ -13,7 +13,7 @@ vi.mock('../context/DataContext', () => ({ useData: vi.fn() }));
 const { useData } = await import('../context/DataContext');
 const { default: PayrollPage } = await import('../pages/PayrollPage');
 const { default: PayBreakdownDialog } = await import('../components/PayBreakdownDialog');
-const { loadBreakdownImage, breakdownFileName } = await import('../lib/payBreakdownClient');
+const { loadBreakdownImage, breakdownFileName, printImage, PRINT_ID } = await import('../lib/payBreakdownClient');
 
 const ID = '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f';
 const LINES = { '2099-06-15': { percentage: 65, dogs: [], gross: 0, share: 0, dayDogs: [], dayGross: 0, credit: 0 } };
@@ -100,8 +100,9 @@ describe('REQ-046: the viewer', () => {
     render(<PayBreakdownDialog payment={pay()} onClose={vi.fn()} loadImage={async () => blob} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expect(navigator.share).toHaveBeenCalledTimes(1);
-    const [{ files, title }] = navigator.share.mock.calls[0];
-    expect(title).toBe('Pay breakdown');
+    const [shared] = navigator.share.mock.calls[0];
+    expect(Object.keys(shared)).toEqual(['files']);
+    const { files } = shared;
     expect(files).toHaveLength(1);
     expect(files[0].name).toBe('pay-breakdown-alex-sample-2099-06-15.png');
     expect(files[0].type).toBe('image/png');
@@ -125,6 +126,54 @@ describe('REQ-046: the viewer', () => {
     await screen.findByRole('img');
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:breakdown-1');
+  });
+});
+
+describe('REQ-046: Print prints only the picture', () => {
+  const fakeWindow = () => {
+    const listeners = {};
+    return {
+      document,
+      print: vi.fn(() => {
+        // While the print sheet is up, the page holds a print-only copy of the picture.
+        const copy = document.getElementById(PRINT_ID);
+        fakeWindow.seen = copy?.querySelector('img')?.getAttribute('src');
+      }),
+      addEventListener: vi.fn((name, fn) => { listeners[name] = fn; }),
+      fire: (name) => listeners[name]?.(),
+    };
+  };
+
+  it('adds a print-only copy of the image, hides the rest of the page when printing, and prints at once', () => {
+    const win = fakeWindow();
+    printImage('blob:breakdown-1', win);
+    expect(win.print).toHaveBeenCalledTimes(1);
+    expect(fakeWindow.seen).toBe('blob:breakdown-1');
+    const css = document.getElementById(PRINT_ID).querySelector('style').textContent;
+    expect(css).toContain('@media print');
+    expect(css).toContain('body * { visibility: hidden !important; }');
+    expect(css).toContain(`#${PRINT_ID}, #${PRINT_ID} * { visibility: visible !important; }`);
+    win.fire('afterprint');
+  });
+
+  it('the copy is removed after printing, and a second print never leaves two', () => {
+    const win = fakeWindow();
+    printImage('blob:a', win);
+    printImage('blob:b', win);
+    expect(document.querySelectorAll(`#${PRINT_ID}`)).toHaveLength(1);
+    win.fire('afterprint');
+    expect(document.getElementById(PRINT_ID)).toBeNull();
+  });
+
+  it('the Print button prints straight from the tap, and closing the viewer removes any copy left', async () => {
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const { unmount } = render(<PayBreakdownDialog payment={pay()} onClose={vi.fn()} loadImage={async () => new Blob(['x'])} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Print' }));
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(document.getElementById(PRINT_ID).querySelector('img').getAttribute('src')).toBe('blob:breakdown-1');
+    unmount();
+    expect(document.getElementById(PRINT_ID)).toBeNull();
+    print.mockRestore();
   });
 });
 

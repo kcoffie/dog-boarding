@@ -74,6 +74,35 @@ describe('REQ-046: what the breakdown says', () => {
   });
 });
 
+describe('REQ-046: the picture carries every line of the breakdown', () => {
+  // Every string in the element tree, as satori would draw it.
+  const texts = (el) => (typeof el === 'string' ? [el]
+    : el == null || typeof el !== 'object' ? []
+      : [].concat(el.props?.children ?? []).flatMap(texts));
+
+  it('title, period, each night with its dogs and sum, the next-day line, count, total and paid date', () => {
+    const drawn = texts(buildPayBreakdownLayout(breakdownModel(payment(), 'Alex')));
+    for (const expected of [
+      'Pay breakdown: Alex', 'Jun 15, 2099 – Jun 16, 2099',
+      'Mon, Jun 15', 'Rover $55 · Scout $50', '$105.00 × 65% = $68.25',
+      'Tue, Jun 16', 'Rover $55', '$55.00 × 65% = $35.75',
+      '+ worked the next day: Rover $35 = $35.00 × 65% = $22.75',
+      '2 nights', 'Total $126.75', 'Paid Jun 20, 2099',
+    ]) expect(drawn).toContain(expected);
+  });
+
+  it('shows the share and credit as stored, never recomputed: $42.50 × 65% stored as $27.62 shows $27.62', () => {
+    // 034 accepts a share within half a cent of gross × % ($27.625); recomputing would show $27.63.
+    const stored = payment({
+      dates: ['2099-06-15'], amount: 27.62,
+      night_lines: { '2099-06-15': line({ dogs: [{ name: 'Rover', rate: 42.5 }], gross: 42.5, share: 27.62 }) },
+    });
+    const drawn = texts(buildPayBreakdownLayout(breakdownModel(stored, 'Alex')));
+    expect(drawn).toContain('$42.50 × 65% = $27.62');
+    expect(drawn).toContain('Total $27.62');
+  });
+});
+
 describe('REQ-046: the image renders for real', () => {
   const pngWidth = (png) => png.readUInt32BE(16);
   const pngHeight = (png) => png.readUInt32BE(20);

@@ -30,3 +30,35 @@ export function breakdownFileName(employeeName, startDate) {
   const who = (employeeName || 'employee').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'employee';
   return `pay-breakdown-${who}-${startDate}.png`;
 }
+
+export const PRINT_ID = 'pay-breakdown-print';
+
+/**
+ * Print just the image. A print-only copy is added to this page and everything else is hidden while
+ * printing; print() runs straight from the tap. (A hidden iframe prints the whole page on iOS.)
+ * The image is already loaded (a blob URL the viewer shows), so nothing waits on a load.
+ */
+export function printImage(url, win = window) {
+  const doc = win.document;
+  doc.getElementById(PRINT_ID)?.remove();
+  const root = doc.createElement('div');
+  root.id = PRINT_ID;
+  root.innerHTML = `<style>
+    #${PRINT_ID} { display: none; }
+    @media print {
+      @page { margin: 12mm; }
+      body * { visibility: hidden !important; }
+      #${PRINT_ID}, #${PRINT_ID} * { visibility: visible !important; }
+      #${PRINT_ID} { display: block; position: absolute; left: 0; top: 0; width: 100%; }
+      #${PRINT_ID} img { width: 100%; }
+    }
+  </style>`;
+  const img = doc.createElement('img');
+  img.src = url;
+  img.alt = 'Pay breakdown';
+  root.appendChild(img);
+  doc.body.appendChild(root);
+  const done = () => root.remove();
+  win.addEventListener('afterprint', done, { once: true });
+  win.print();
+}

@@ -1,27 +1,5 @@
-import { useEffect, useState } from 'react';
-import { loadBreakdownImage, breakdownFileName } from '../lib/payBreakdownClient';
-
-/** Print just the image, from a hidden frame, so the page around it doesn't print. */
-function printImage(url) {
-  const frame = document.createElement('iframe');
-  frame.style.position = 'fixed';
-  frame.style.width = '0';
-  frame.style.height = '0';
-  frame.style.border = '0';
-  document.body.appendChild(frame);
-  const doc = frame.contentWindow.document;
-  doc.open();
-  doc.write('<!doctype html><title>Pay breakdown</title><style>@page{margin:12mm}body{margin:0}img{width:100%}</style>');
-  doc.close();
-  const img = doc.createElement('img');
-  img.onload = () => {
-    frame.contentWindow.focus();
-    frame.contentWindow.print();
-    setTimeout(() => frame.remove(), 1000);
-  };
-  img.src = url;
-  doc.body.appendChild(img);
-}
+import { useEffect, useMemo, useState } from 'react';
+import { loadBreakdownImage, breakdownFileName, printImage, PRINT_ID } from '../lib/payBreakdownClient';
 
 /**
  * The pay breakdown for one payment, with Print, Share (from the phone, when it can share files)
@@ -47,18 +25,23 @@ export default function PayBreakdownDialog({ payment, onClose, loadImage = loadB
       });
     return () => {
       cancelled = true;
+      document.getElementById(PRINT_ID)?.remove();
       if (url) URL.revokeObjectURL(url);
     };
   }, [payment.id, loadImage]);
 
   const fileName = breakdownFileName(payment.employeeName, payment.startDate);
-  const file = state.blob ? new File([state.blob], fileName, { type: 'image/png' }) : null;
+  const file = useMemo(
+    () => (state.blob ? new File([state.blob], fileName, { type: 'image/png' }) : null),
+    [state.blob, fileName],
+  );
   const canShare = !!file && typeof navigator !== 'undefined' && !!navigator.canShare?.({ files: [file] });
 
   const handleShare = () => {
     setShareError('');
     // Called directly in the tap handler, with no await before it (iOS).
-    navigator.share({ files: [file], title: 'Pay breakdown' }).catch((err) => {
+    // Files only: a title can arrive as a separate text item, or hide "Save Image", on iOS.
+    navigator.share({ files: [file] }).catch((err) => {
       if (err?.name !== 'AbortError') setShareError('Sharing didn’t work. Use Download instead.');
     });
   };
