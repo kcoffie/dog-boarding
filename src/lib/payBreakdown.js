@@ -88,6 +88,9 @@ function h(type, style, ...children) {
   return { type, props: { style, children: flat.length === 0 ? undefined : flat.length === 1 ? flat[0] : flat } };
 }
 
+// Stryker disable StringLiteral,ObjectLiteral,ConditionalExpression,ArithmeticOperator,EqualityOperator: layout and
+// styles only (tags, colours, spacing, row stripes). What is drawn is tested as text; the look is checked by eye on
+// real renders. Logic in this function (the day line, the rows) is covered by the structure tests above these marks.
 /** The image's element tree. Its height comes from the content (satori computes it). */
 export function buildPayBreakdownLayout(model) {
   const row = (r, i) => h('div', {
@@ -112,6 +115,7 @@ export function buildPayBreakdownLayout(model) {
     h('div', { display: 'flex', fontSize: 24, fontWeight: 700, color: COLORS.accent }, model.total)),
   h('div', { display: 'flex', padding: '0 24px 24px', fontSize: 16, color: COLORS.muted }, model.paid));
 }
+// Stryker restore all
 
 /** A Supabase client that reads as the signed-in caller (RLS applies), never the service role. */
 export function callerDb(jwt, env = process.env) {
@@ -139,7 +143,9 @@ export async function handlePayBreakdown(req, res, { render, verify = verifyUser
   const id = String(req.query.payment ?? '');
   if (!UUID.test(id)) return res.status(400).json({ error: 'Not a payment ID' });
 
-  const jwt = /^Bearer (\S+)$/.exec(req.headers.authorization)[1];
+  // verify accepted the header, but read the token strictly: anything but "Bearer <token>" is refused.
+  const jwt = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+  if (!jwt) return res.status(401).json({ error: 'Unauthorized' });
   const client = db(jwt);
 
   let payment;

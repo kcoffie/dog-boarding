@@ -103,6 +103,35 @@ describe('REQ-046: the picture carries every line of the breakdown', () => {
   });
 });
 
+describe('REQ-046: the picture\'s structure', () => {
+  const walk = (el, out = []) => {
+    out.push(el);
+    if (el && typeof el === 'object') [].concat(el.props?.children ?? []).forEach((c) => walk(c, out));
+    return out;
+  };
+
+  it('a night with "worked the next day" at 0% still shows its day line, with a $0.00 credit', () => {
+    const m = breakdownModel(payment({
+      dates: ['2099-06-15'], amount: 0,
+      night_lines: { '2099-06-15': line({ percentage: 0, share: 0, dayDogs: [{ name: 'Rover', rate: 35 }], dayGross: 35, credit: 0 }) },
+    }), 'Alex');
+    expect(m.rows[0].dayLine).toBe('+ worked the next day: Rover $35 = $35.00 × 0% = $0.00');
+  });
+
+  it('nothing empty is left in the element tree (no null or false children for satori)', () => {
+    const all = walk(buildPayBreakdownLayout(breakdownModel(payment(), 'Alex')));
+    expect(all.some((el) => el === null || el === undefined || el === false || el === true)).toBe(false);
+  });
+
+  it('a night without a day line is one line; with one, two', () => {
+    const root = buildPayBreakdownLayout(breakdownModel(payment(), 'Alex'));
+    const [, mon, tue] = root.props.children;
+    expect(Array.isArray(mon.props.children)).toBe(false);
+    expect(tue.props.children).toHaveLength(2);
+    expect(tue.props.children[1].props.children).toBe('+ worked the next day: Rover $35 = $35.00 × 65% = $22.75');
+  });
+});
+
 describe('REQ-046: the image renders for real', () => {
   const pngWidth = (png) => png.readUInt32BE(16);
   const pngHeight = (png) => png.readUInt32BE(20);
@@ -133,11 +162,20 @@ describe('REQ-046: who gets the image', () => {
   };
   const signedIn = vi.fn(async () => ({ ok: true, user: { id: 'u1', email: null } }));
   // A fake Supabase client: the rows each table returns.
-  const fakeDb = (rows) => vi.fn(() => ({
-    from: (table) => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => rows[table] }) }),
-    }),
-  }));
+  // Records every query as "table | columns | column = value".
+  const fakeDb = (rows) => {
+    const queries = [];
+    const db = vi.fn(() => ({
+      from: (table) => ({
+        select: (cols) => ({ eq: (col, val) => {
+          queries.push(`${table} | ${cols} | ${col} = ${val}`);
+          return { maybeSingle: async () => rows[table] };
+        } }),
+      }),
+    }));
+    db.queries = queries;
+    return db;
+  };
   const render = vi.fn(async () => Buffer.from('png-bytes'));
   const req = (over = {}) => ({ method: 'GET', headers: { authorization: 'Bearer jwt-abc' }, query: { kind: 'pay', payment: ID }, ...over });
 
@@ -153,6 +191,37 @@ describe('REQ-046: who gets the image', () => {
     expect(r.headers['content-length']).toBe(9);
     expect(db).toHaveBeenCalledWith('jwt-abc');
     expect(signedIn).toHaveBeenCalledWith('Bearer jwt-abc');
+  });
+
+  it('reads exactly this payment\'s columns by its ID, then its employee\'s name by the employee ID', async () => {
+    const db = fakeDb({ payments: { data: payment(), error: null }, employees: { data: { name: 'Alex' }, error: null } });
+    await handlePayBreakdown(req(), res(), { render, verify: signedIn, db });
+    expect(db.queries).toEqual([
+      `payments | id, employee_id, dates, amount, paid_date, night_lines, deleted_at | id = ${ID}`,
+      `employees | name | id = ${payment().employee_id}`,
+    ]);
+  });
+
+  it('a header that isn\'t exactly "Bearer <token>" is 401, nothing read', async () => {
+    for (const authorization of ['Bearer jwt-abc extra', 'xBearer jwt-abc', 'Bearer ']) {
+      const db = fakeDb({});
+      const r = res();
+      await handlePayBreakdown(req({ headers: { authorization } }), r, { render, verify: signedIn, db });
+      expect(r.statusCode).toBe(401);
+      expect(r.body).toEqual({ error: 'Unauthorized' });
+      expect(db).not.toHaveBeenCalled();
+    }
+  });
+
+  it('an ID with anything before or after a UUID is 400', async () => {
+    for (const payment of [`x${ID}`, `${ID}x`]) {
+      const db = fakeDb({});
+      const r = res();
+      await handlePayBreakdown(req({ query: { kind: 'pay', payment } }), r, { render, verify: signedIn, db });
+      expect(r.statusCode).toBe(400);
+      expect(r.body).toEqual({ error: 'Not a payment ID' });
+      expect(db).not.toHaveBeenCalled();
+    }
   });
 
   it('draws the stored lines with the employee\'s name', async () => {
@@ -172,6 +241,7 @@ describe('REQ-046: who gets the image', () => {
     const r = res();
     await handlePayBreakdown(req(), r, { render, verify: async () => ({ ok: false, status: 401, error: 'Unauthorized' }), db });
     expect(r.statusCode).toBe(401);
+    expect(r.body).toEqual({ error: 'Unauthorized' });
     expect(db).not.toHaveBeenCalled();
     expect(r.headers['cache-control']).toBe('private, no-store');
   });
@@ -184,11 +254,20 @@ describe('REQ-046: who gets the image', () => {
     expect(db).not.toHaveBeenCalled();
   });
 
+  it('a request with no payment ID is 400, before any read', async () => {
+    const db = fakeDb({});
+    const r = res();
+    await handlePayBreakdown(req({ query: { kind: 'pay' } }), r, { render, verify: signedIn, db });
+    expect(r.statusCode).toBe(400);
+    expect(db).not.toHaveBeenCalled();
+  });
+
   it('no such payment, or a deleted one, is 404', async () => {
     for (const data of [null, payment({ deleted_at: '2099-06-21T00:00:00Z' })]) {
       const r = res();
       await handlePayBreakdown(req(), r, { render, verify: signedIn, db: fakeDb({ payments: { data, error: null } }) });
       expect(r.statusCode).toBe(404);
+      expect(r.body).toEqual({ error: 'No such payment (or it was deleted)' });
     }
     expect(render).not.toHaveBeenCalled();
   });
@@ -209,7 +288,7 @@ describe('REQ-046: who gets the image', () => {
       const r = res();
       await handlePayBreakdown(req(), r, { render, verify: signedIn, db });
       expect(r.statusCode).toBe(500);
-      expect(JSON.stringify(r.body)).not.toContain(ID);
+      expect(r.body).toEqual({ error: 'The payment could not be read' });
     }
     const r = res();
     const db = fakeDb({ payments: { data: payment(), error: null }, employees: { data: { name: 'Alex' }, error: null } });

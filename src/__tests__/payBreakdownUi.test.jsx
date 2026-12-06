@@ -156,6 +156,8 @@ describe('REQ-046: Print prints only the picture', () => {
     expect(css).toContain(`body > :not(#${PRINT_ID}) { display: none !important; }`);
     expect(css).toContain('body * { visibility: hidden !important; }');
     expect(css).toContain(`#${PRINT_ID}, #${PRINT_ID} * { visibility: visible !important; }`);
+    expect(document.getElementById(PRINT_ID).querySelector('img').alt).toBe('Pay breakdown');
+    expect(win.addEventListener).toHaveBeenCalledWith('afterprint', expect.any(Function), { once: true });
     win.fire('afterprint');
   });
 
@@ -188,6 +190,14 @@ describe('REQ-046: fetching the image', () => {
     expect(fetchSpy).toHaveBeenCalledWith(`/api/roster-image?kind=pay&payment=${ID}`, {
       headers: { Authorization: 'Bearer jwt-1' }, cache: 'no-store',
     });
+  });
+
+  it('with no session it still asks, with an empty token, and the server refuses it', async () => {
+    getSession.mockResolvedValueOnce({ data: { session: null } });
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await expect(loadBreakdownImage(ID)).rejects.toThrow('Unauthorized');
+    expect(fetchSpy.mock.calls[0][1].headers).toEqual({ Authorization: 'Bearer ' });
   });
 
   it('a refusal throws the server\'s reason', async () => {
