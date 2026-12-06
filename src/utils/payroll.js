@@ -22,6 +22,25 @@ export function toCents(dollars) {
 }
 
 /**
+ * A night's lines as a payment stores them: sums to the cent, share and credit from the cents paid.
+ * @param {{ percentage: number, dogs: Array<{name: string, rate: number}>, gross: number,
+ *   dayDogs: Array<{name: string, rate: number}>, dayGross: number }} lines
+ * @param {number} shareCents
+ * @param {number} creditCents
+ */
+function storedLines(lines, shareCents, creditCents) {
+  return {
+    percentage: lines.percentage,
+    dogs: lines.dogs,
+    gross: toCents(lines.gross) / 100,
+    share: shareCents / 100,
+    dayDogs: lines.dayDogs,
+    dayGross: toCents(lines.dayGross) / 100,
+    credit: creditCents / 100,
+  };
+}
+
+/**
  * Who each night was paid to, from every payment (not only the assignee's).
  * @param {Array<{ dates?: string[], employeeName?: string }>} payments
  * @returns {Record<string, string>} night → employee name ('' when the employee is gone)
@@ -45,17 +64,19 @@ export function paidNightOwners(payments) {
  *   nightNet: (night: string) => number,
  *   daytimeNet: (night: string) => number,
  *   followingDayFor?: (night: string) => boolean,
+ *   linesFor?: (night: string) => { percentage: number, dogs: Array<{name: string, rate: number}>,
+ *     gross: number, dayDogs: Array<{name: string, rate: number}>, dayGross: number },
  *   payments: Array<{ dates?: string[], employeeName?: string }>,
  * }} input
  * @returns {{
  *   outstanding: Record<string, { nights: number, amount: number, daytimeAmount: number,
  *     dates: string[], nightCents: Record<string, number>, amountCents: number, daytimeCents: number,
- *     followingDayNights: string[] }>,
+ *     followingDayNights: string[], nightLines: Record<string, object> }>,
  *   notices: Array<{ kind: 'paid-elsewhere', night: string, assignedTo: string, paidTo: string }
  *     | { kind: 'no-amount', night: string, assignedTo: string }>,
  * }}
  */
-export function buildOutstanding({ dates, assigneeFor, nightNet, daytimeNet, followingDayFor = () => false, payments }) {
+export function buildOutstanding({ dates, assigneeFor, nightNet, daytimeNet, followingDayFor = () => false, linesFor, payments }) {
   const owners = paidNightOwners(payments);
   const outstanding = {};
   const notices = [];
@@ -78,10 +99,14 @@ export function buildOutstanding({ dates, assigneeFor, nightNet, daytimeNet, fol
     }
 
     const daytime = toCents(daytimeDollars);
-    const cents = toCents(nightDollars) + daytime;
+    const share = toCents(nightDollars);
+    const cents = share + daytime;
     const row = outstanding[employee] ??= {
-      nights: 0, dates: [], nightCents: {}, amountCents: 0, daytimeCents: 0, followingDayNights: [],
+      nights: 0, dates: [], nightCents: {}, amountCents: 0, daytimeCents: 0, followingDayNights: [], nightLines: {},
     };
+    // How the night was priced, stored with the payment (#314, REQ-045). Share and credit are the
+    // cents just counted, so they always add up to the night's amount.
+    if (linesFor) row.nightLines[night] = storedLines(linesFor(night), share, daytime);
     row.nights += 1;
     row.dates.push(night);
     row.nightCents[night] = cents;

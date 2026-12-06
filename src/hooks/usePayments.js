@@ -20,6 +20,8 @@ const toAppPayment = (p, employeeName) => ({
   nights: p.nights,
   dates: p.dates || [],
   nightAmounts: p.night_amounts || {},
+  // How each night was priced (#314); null for payments made before migration 034.
+  nightLines: p.night_lines ?? null,
   followingDayNights: p.following_day_nights || [],
   paidDate: p.paid_date,
   // Soft delete (#389): set by the database, never by the app.
@@ -107,6 +109,7 @@ export function usePayments(employees = []) {
           nights: payment.nights,
           dates: payment.dates,
           night_amounts: payment.nightAmounts,
+          night_lines: payment.nightLines,
           // The nights priced with "worked following day" ticked: the database refuses the payment
           // if that changed since the page loaded (#389, Q3).
           following_day_nights: payment.followingDayNights || [],

@@ -491,6 +491,22 @@ Marking dates as paid updates both payment history and outstanding balance.
 
 ---
 
+### REQ-045: Pay Breakdown Stored With Each Payment
+**Added:** v1.4 (#314) | **Status:** In Progress
+
+Each payment stores how every night was priced, so a breakdown can be shown for it at any time and always matches what was paid.
+
+**Acceptance Criteria:**
+- Mark as Paid stores, for each paid night: the percentage, each dog with its night rate, the gross (sum of the rates), the share (gross × percentage, to the cent), and, for a night with "worked following day", each dog's day rate, the day gross and the credit
+- Share + credit equals the amount paid for that night, to the cent
+- The database refuses a new payment whose lines are missing, name other nights, don't add up, or carry a credit on a night without "worked following day" (migration 034)
+- Stored lines can't be changed afterwards (032's update rule)
+- Payments made before 034 have no lines and show no breakdown
+
+**Tests:** `src/__tests__/utils/payroll.test.js`, `src/__tests__/utils/nightLines.test.js`, `src/__tests__/paymentNightLinesMigration.test.js`
+
+---
+
 ## Settings
 
 ### REQ-050: Net Percentage Configuration

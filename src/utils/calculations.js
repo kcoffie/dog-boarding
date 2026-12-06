@@ -67,6 +67,36 @@ export function calculateDaytimeGross(dogs, boardings, dateStr) {
 }
 
 /**
+ * How one night is priced, as a payment stores it and the pay breakdown shows it (#314, REQ-045).
+ * Built from `nightStays`, so the dogs and rates are the ones pay counts; `share` and `credit` are
+ * the same sums `calculateGross` / `calculateDaytimeGross` give, times the percentage. Not rounded:
+ * the Payroll page rounds each to the cent (payroll.js `buildOutstanding`).
+ * @param {Array} dogs - List of dogs (name, dayRate)
+ * @param {Array} boardings - List of boardings
+ * @param {string} dateStr - The night, YYYY-MM-DD
+ * @param {number} percentage - Net percentage for that night (0-100)
+ * @param {boolean} followingDay - The night's worker also worked the following day
+ * @returns {{ percentage: number, dogs: Array<{name: string, rate: number}>, gross: number,
+ *   share: number, dayDogs: Array<{name: string, rate: number}>, dayGross: number, credit: number }}
+ */
+export function nightLines(dogs, boardings, dateStr, percentage, followingDay) {
+  const stays = nightStays(dogs, boardings, dateStr);
+  const named = (s) => s.dog.name || 'Unnamed dog';
+  const gross = stays.reduce((total, s) => total + s.rate, 0);
+  const dayDogs = followingDay ? stays.map((s) => ({ name: named(s), rate: s.dog.dayRate ?? 0 })) : [];
+  const dayGross = dayDogs.reduce((total, d) => total + d.rate, 0);
+  return {
+    percentage,
+    dogs: stays.map((s) => ({ name: named(s), rate: s.rate })),
+    gross,
+    share: calculateNet(gross, percentage),
+    dayDogs,
+    dayGross,
+    credit: followingDay ? calculateNet(dayGross, percentage) : 0,
+  };
+}
+
+/**
  * Calculate net revenue (what employee earns)
  * @param {number} gross - Gross revenue
  * @param {number} percentage - Net percentage (0-100)
