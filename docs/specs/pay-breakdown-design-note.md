@@ -16,7 +16,7 @@ Constraints:
 3. **A PNG rendered in the browser** (satori and resvg-wasm loaded on demand). *For:* the same picture with no endpoint. *Against:* about 2–3 MB of wasm and fonts in the client, and a second render setup to keep in step with the roster's (satori's pin, #416).
 
 ## Choice: 2
-It gives one picture and reuses the pipeline we already run and watch. It adds no new secret and no new table.
+It gives one picture and reuses the pipeline we already run and watch. It adds no new secret and no new table. **The architect review below changes the details (no new function file; Q5 may store the lines at payment time).**
 
 ### Where the numbers come from: a recorded payment
 The image is made from a **payment row**: its `dates`, `night_amounts`, `following_day_nights`, employee, `paid_date`. Paid nights are locked: their employee, their "worked following day" tick and their clear are refused (#389). So the total printed is the amount paid, to the cent, from the row that recorded it.
@@ -81,3 +81,18 @@ Paid Nov 30, 2026
 - **Q2 Branding:** a plain image with no business name (recommended, since it's the owner's to send). Or the business's name and colours, as the roster has.
 - **Q3 Detail per night:** each dog with its rate, then the night's gross × % (recommended, as above). Or a dog count and the night's gross only.
 - **Q4 Night that differs:** no image, and show which nights (recommended). Or draw it with the paid amount and mark the night.
+
+## Architect review (2026-12-06): proceed with changes
+Must 2, should 4, nit 1. What changes:
+1. **No new function (must).** Vercel's Hobby limit is 12 functions per deployment, and 13 deploy today. Whatever lets the 13th through isn't verified, and a 14th could block every deploy, roster fixes included. The image is served by `api/roster-image.js` as its own branch (`?kind=pay&payment=<id>`), which already has `hb.wasm`. That branch checks the user's sign-in before the token. Tests cover both ways in, and it's tried on a `preview/**` branch first.
+2. **The same data the page saw (must).** The hooks convert rows in their own ways: `useDogs` reads a missing day rate as NaN; `useBoardings` defaults the status to confirmed and maps `cancelled_at`. A server that reads rows any other way would show a correct night as different. The conversions move into one pure module that the hooks and the server both use. (`useBoardings` reads every boarding with no range, which Supabase caps at 1,000 rows: there were 409 on 12-06. That's a separate Inbox item, since the cap applies to the Payroll page too.)
+3. **A percentage change "for all dates" wipes the history (should).** Every earlier night would then rebuild to a different amount and never get an image again. See Q5 and Q6.
+4. **A difference can't be cleared (should).** Most likely cause: the nightly sync cancels a booking or changes its price after the night was paid. The option the note missed: **store each night's lines at Mark as Paid** (see Q5).
+5. **Private image (should):** `Cache-Control: private, no-store`, not the roster's `public, max-age=300`. Read the rows with the caller's token, not the service role: RLS already lets any signed-in user read these tables, so there's no new access.
+6. **iOS Share (should):** fetch the image when the viewer opens; call `navigator.share({ files })` directly in the tap handler, after `canShare`. A slow fetch after the tap uses up Safari's "recent tap" allowance.
+7. **Nits:** compare in cents (`night_amounts` is stored in dollars). Check that the payment ID is a UUID. No daytime appointments are needed: the credit is the day rates of that night's dogs. A dog swapped for another at the same rate passes the check, and the image names today's dog (accepted).
+
+### New decisions for Kate
+- **Q5: rebuild from today's data, or store the lines at payment time?** Storing means a `night_lines` jsonb on each payment (the dogs, rates, percentage and credit per night). A database check makes its sums equal `night_amounts`. The image is drawn only from what was stored. **Recommended:** no drift and no 409s, and the endpoint needs no pricing rule and nothing loaded in Node. Payments that already exist have none: on 12-06 there were 2 payment rows and 0 live. Its cost: a migration (Kate runs it, with a check script) and a change to the guarded payment insert (#370/#389), so it goes through the pay-rule process (design note, DB guard, check).
+- **Q6: a "for all dates" percentage change after payments exist.** With Q5's stored lines it no longer affects breakdowns. Should it still be blocked once a payment exists? Recommended: leave it (no breakdown depends on it).
+
