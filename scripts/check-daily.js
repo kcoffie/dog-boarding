@@ -38,6 +38,7 @@ import { writeCronHealth } from '../api/_cronHealth.js';
 import { checkMutation, mutationRunRecord, mergeMutationRuns, historyEntry } from '../src/lib/processMetrics.js';
 import { checkPlan, scheduledCarry, planUnreadable, parseOpenIssues, openIssuesText } from '../src/lib/planCheck.js';
 import { pacificClock } from '../src/lib/rosterTrigger.js';
+import { fetchAllRows } from '../src/lib/fetchAllRows.js';
 
 const url = process.env.VITE_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -53,7 +54,6 @@ const MUTATION_CACHE = join(dirname(HISTORY), 'mutation-runs.json');
 // The private sprint plan (#430). The scheduled run's checkout includes it (root files come with the
 // `checks` sparse checkout); without it (a public clone) the plan check is one info line
 const PLAN = join(ROOT, 'notes', 'SPRINT_PLAN.md');
-const PAGE = 1000; // Supabase's most rows per answer
 /** Finished Mutation runs looked at (each new one costs one log download, ~3 MB). */
 const MUTATION_RUNS = 10;
 
@@ -79,14 +79,12 @@ async function snapshot(now, previous) {
   }
   const messages = must(await db.from('message_log').select('sent_at, job_name, content').gte('sent_at', since).order('sent_at'), 'message_log');
   // Every page, so a long list is never cut at Supabase's row limit
-  const boardings = [];
-  for (let start = 0; ; start += PAGE) {
-    const page = must(await db.from('boardings')
-      .select('external_id, dog_id, arrival_datetime, departure_datetime, booking_status, night_rate, dogs(night_rate)')
-      .is('cancelled_at', null).gte('departure_datetime', from).order('id').range(start, start + PAGE - 1), 'boardings');
-    boardings.push(...page);
-    if (page.length < PAGE) break;
-  }
+  const boardings = await fetchAllRows((afterId, limit) => {
+    const query = db.from('boardings')
+      .select('id, external_id, dog_id, arrival_datetime, departure_datetime, booking_status, night_rate, dogs(night_rate)')
+      .is('cancelled_at', null).gte('departure_datetime', from).order('id').limit(limit);
+    return afterId === null ? query : query.gt('id', afterId);
+  }).catch((err) => { throw new Error(`boardings: ${err.message}`); });
   const statusChanges = must(await db.from('booking_status_changes')
     .select('external_id, old_status, new_status, source, seen_at').gt('seen_at', changesSince).order('seen_at'), 'booking_status_changes');
   // Every boarding row, as the app loads them (useBoardings: all rows, cancelled included; #314)

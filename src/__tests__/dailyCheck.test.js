@@ -458,7 +458,7 @@ describe('boarding rows: the app loads every one (#314)', () => {
     expect(checkBoardingRows(0)[0].status).toBe('pass');
   });
   it.each([[undefined], [null], [-1], [12.5], ['410']])('a count of %s warns, never a quiet pass', (count) => {
-    expect(checkBoardingRows(count)).toEqual([{ id: 'boarding-rows', key: 'count', status: 'warn', detail: `boardings couldn't be counted (${count})` }]);
+    expect(checkBoardingRows(count)).toEqual([{ id: 'boarding-rows', key: 'unread', status: 'warn', detail: `boardings couldn't be counted (${count})` }]);
   });
 });
 

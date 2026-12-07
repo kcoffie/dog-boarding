@@ -313,7 +313,7 @@ export const BOARDING_ROWS_WARN = 800;
  * @param {number} count  every row of `boardings`
  */
 export function checkBoardingRows(count) {
-  if (!Number.isInteger(count) || count < 0) return [result('boarding-rows', 'count', 'warn', `boardings couldn't be counted (${count})`)];
+  if (!Number.isInteger(count) || count < 0) return [result('boarding-rows', 'unread', 'warn', `boardings couldn't be counted (${count})`)];
   return count >= BOARDING_ROWS_WARN
     ? [result('boarding-rows', 'count', 'warn', `${count} boardings (warn from ${BOARDING_ROWS_WARN}): the app loads every one on each page load; plan loading a date range`)]
     : [result('boarding-rows', 'count', 'pass', `${count} boardings (warn from ${BOARDING_ROWS_WARN})`)];
