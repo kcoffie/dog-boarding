@@ -52,7 +52,7 @@ graph TD
 - **The booking site is the source of truth.** Dogs, rates and bookings can't be edited in the app. A difference is a bug to fix at the source or in the sync.
 - **Rosters.** Crons fire in every UTC hour a roster could fall in, and the code reads the Pacific clock to choose the window, so daylight saving needs no edits. Each window claims its day in one atomic database update, so a duplicate delivery sends once ([ADR-004](docs/adr/004-rosters-on-vercel-crons-with-claim-rows.md)). The roster image is rendered on the server with satori and resvg.
 - **Pay.** A single function, `nightStays`, decides each night's dogs and money for the Dashboard, Calendar and Payroll, so those screens agree on every night's figures.
-- **Dates.** Every date and time in the app is the business's own Pacific time, whatever the device. One module reads booking times, and a guard test catches local-zone formatting in files that handle them ([ADR-009](docs/adr/009-booking-times-are-site-clock-times.md)).
+- **Dates.** Every date and time in the app is Pacific time, the business's clock, whatever the device. One module reads booking times, and a guard test catches local-zone formatting in files that handle them ([ADR-009](docs/adr/009-booking-times-are-site-clock-times.md)).
 
 ## What broke, and what changed
 
@@ -116,7 +116,7 @@ An agent forgets everything between sessions, sounds equally sure when it is wro
 **The work is measured.**
 - **Daily health check** (`npm run check:daily`): one result per check (pass, info, warn, fail), from roster windows and sync freshness to the plan's due dates. It also runs on a schedule, and that schedule is watched from a different platform. A warning that stays open for 48 hours becomes a failure, so nothing can sit as a warning indefinitely.
 - **Defect ledger:** every defect is recorded with the gate that caught it (from the reviewer through tests, CI and the daily check to production) and every dated promise with whether it was kept. The question it answers is where bugs get caught, and whether that is moving earlier.
-- **Reviewer findings as data:** each review ends with a machine-readable summary (must-fix, should-fix and nit counts, whether a roster or pay figure is at risk), which a script parses into the ledger; a session can't close while a merged PR has none.
+- **Reviewer findings as data:** each review ends with a machine-readable summary (must-fix, should-fix and nit counts, whether a roster or pay figure is at risk), which a script parses into the ledger; `session:end` fails while a merged PR has none.
 - **Mutation score history:** scores from the CI runs on `main` are parsed from their logs and kept, so the trend is visible, not only the latest number.
 
 ## Design limits
