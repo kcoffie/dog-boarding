@@ -2,6 +2,8 @@ name: Ops alert
 # Email channel for ops-watch (REQ-651). api/ops-watch.js dispatches this with its findings; it fails on purpose,
 # so GitHub emails the person whose token dispatched it (Kate). Event-triggered, so GitHub never disables it for
 # inactivity. Nothing here reads secrets.
+# The run name says it on the Actions tab, so a red run here reads as an alert that went out, not a broken job.
+run-name: 'Ops alert: alert sent (fails on purpose)'
 on:
   workflow_dispatch:
     inputs:
