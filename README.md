@@ -1,13 +1,15 @@
 # Pawroll
 
-A dog boarding operations platform: daily rosters that run unattended, and per-night payroll calculation. Developed with Claude Code. I own the product and its engineering: the requirements, the architecture decisions and the quality gates.
+Operations software for a small dog boarding business: the daily staff rosters, built and sent unattended, and per-night pay calculation. The business books through a third-party site with no API or webhooks, so the system reads that site, keeps its own database in step, and works out from it what each employee would be owed per night. Most of the engineering is in making that reliable when the data source can change without notice, and in making sure a failure is never silent.
 
-The business books through a third-party site with no API or webhooks. This system reads that site multiple times a day, keeps its own database in step, sends the morning roster on schedule, and works out what each employee would be owed per night. Most of the engineering is in making that reliable when the data source can change without notice, and in making sure a failure is never silent.
+It is also a working example of how one engineer builds production software with an AI coding agent. Pawroll is developed with Claude Code. I own the product and its engineering: the requirements, the architecture decisions and the quality gates. The agent works inside a harness I built for it (fixed routines, rules enforced by machines, reviewers that didn't write the code) and its work is measured: which gate catches each defect, whether dated promises are kept, and whether the tests would notice a bug.
 
 | | |
 |---|---|
-| Tests | Thousands, judged by mutation testing rather than by count |
-| Mutation score | Most planted bugs caught, with a minimum enforced in CI |
+| Tests | Judged by mutation testing rather than by count |
+| Mutation score | A minimum enforced in CI, raised as the score rises, never lowered |
+| Agent harness | Session routines as code, fresh-context architect and reviewer agents, rules enforced by hooks and CI |
+| Measurement | A scored daily health check, a defect ledger by catching gate, reviewer findings recorded automatically |
 | Scheduled jobs | Vercel crons and GitHub Actions workflows |
 | Decisions and schema | Architecture decision records and versioned SQL migrations |
 | Stack | JavaScript, React, Vite, Tailwind, Supabase (Postgres), Vercel, GitHub Actions, Playwright, Vitest, Stryker |
@@ -67,7 +69,7 @@ Each of these shaped how the system or the process works.
 
 ## How it's tested
 
-Test counts don't show whether tests would catch a bug, so the measure here is mutation testing. [Stryker](https://stryker-mutator.io/) plants thousands of small bugs in the sync, notification and calculation logic, and counts how many make a test fail. CI runs it on `main` and fails below a threshold that the process says is never lowered to make a PR pass. UI components are outside the score for now, so the score is for that logic only, and older code is still being brought up to the bar. New changes are run against their changed lines, and those results are in the [score log](docs/ENGINEERING_PROCESS.md#score-log).
+Test counts don't show whether tests would catch a bug, so the measure here is mutation testing. [Stryker](https://stryker-mutator.io/) plants thousands of small bugs in the sync, notification and calculation logic, and counts how many make a test fail. CI runs it on `main` and fails below a threshold that the process says is never lowered to make a PR pass. The score covers that logic; UI components are outside it. New changes are run against their changed lines, and those results are in the [score log](docs/ENGINEERING_PROCESS.md#score-log).
 
 The rules for tests ([full list](docs/ENGINEERING_PROCESS.md#good-tests-not-just-tests)):
 
@@ -92,20 +94,36 @@ This is developed with Claude Code. I decide what gets built and how it's judged
 
 The fresh-context review earns its place. On the Friday roster change, the reviewer found that a window comparison was matching timestamps as text (`+00:00` against `.000Z`), which would have dropped every booking exactly at the start hour.
 
+## How the agent is run and measured
+
+An agent forgets everything between sessions, sounds equally sure when it is wrong, and will repeat a mistake unless something stops it. The harness is built around those three facts.
+
+**State lives in files, not in the conversation.** Each session starts from a written handoff with its next steps, a ranked plan (new work waits in an inbox until I place it) and the decision records. The working notes are private because they name the business; the code that reads and checks them is in this repo.
+
+**Routines are code, not prompts.** `/session-start` ([skill](.claude/skills/session-start/SKILL.md)) runs `npm run session:start`: it pulls, runs the suite against the baseline the last session recorded, runs the health checks and prints the next steps. `npm run session:end` refuses to finish while the handoff is unchanged or a merged PR has no recorded review.
+
+**Rules are enforced by machines.** Required CI checks block a merge; a commit hook and a CI workflow enforce the commit rules; CI rejects realistic contact details in test files. The architect and reviewer are separate agents with fresh context ([architect](.claude/agents/architect.md), [reviewer](.claude/agents/reviewer.md)), so the code is never judged by the agent that wrote it.
+
+**The work is measured.**
+- **Daily health check** (`npm run check:daily`): one scored result per production check (pass, info, warn, fail), from roster windows and sync freshness to the plan's due dates. It also runs on a schedule, and that schedule is watched from a different platform. A warning that stays open for 48 hours becomes a failure, so nothing can sit as a warning indefinitely.
+- **Defect ledger:** every defect is recorded with the gate that caught it (reviewer, CI, daily check, the owner or production) and every dated promise with whether it was kept. The question it answers is where bugs get caught, and whether that is moving earlier.
+- **Reviewer findings as data:** each review ends with a machine-readable summary (must-fix, should-fix and nit counts, whether a roster or pay figure is at risk) that is recorded automatically.
+- **Mutation score history:** every run on `main` is recorded, so the trend is visible, not only today's number.
+
 ### Ops rules: silence is never success
 
-These are the rules for new jobs. Auditing the older jobs against them is still open, and some of those only show a red run.
+Every new job follows these rules.
 
 1. **Failure is loud.** A failed job alerts on Telegram, and an alert that can't be delivered fails the run in turn.
 2. **Check outcomes, not runs.** "The cron ran" isn't health. Data freshness, queue depth and delivered messages are.
 3. **The watcher runs somewhere else.** A check on the same scheduler as its job dies with it, so ops-watch runs on Vercel and checks the last successful run of GitHub's main jobs.
 4. **A new job ships with its alert** and its runbook entry, in the same PR.
 
-## Known gaps
+## Design limits
 
-- A cron can start late in its hour. GitHub's schedules can run hours late, which is why the rosters moved to Vercel.
-- A sync redesign is under way to replace the overlapping nightly paths and cap requests to the booking site.
-- The older ADRs and some docs in `docs/` are working records, not polished write-ups. Some decisions already shipped are still to be written up as ADRs.
+- The booking site has no API, so every read is a page request. Each change that touches the sync states how many requests it adds, and runs stop when the site pushes back.
+- GitHub's schedules can start runs late, so anything time-critical runs on Vercel crons, and each scheduler is watched from the other.
+- The ADRs and specs in `docs/` are working records written as decisions were made, not polished write-ups.
 
 ## Running it locally
 
@@ -116,7 +134,7 @@ npm install
 cp .env.example .env.local   # add your Supabase credentials
 npm run dev                  # app only; API routes need `npx vercel dev`
 npm run test:run             # the test suite
-npm run mutate               # mutation testing (a full run takes about an hour on CI)
+npm run mutate               # mutation testing (a full run takes over an hour)
 ```
 
 To set up a database, run `supabase/schema.sql`, then the migrations in `supabase/migrations/` in order.
