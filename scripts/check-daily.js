@@ -87,8 +87,6 @@ async function snapshot(now, previous) {
   }).catch((err) => { throw new Error(`boardings: ${err.message}`); });
   const statusChanges = must(await db.from('booking_status_changes')
     .select('external_id, old_status, new_status, source, seen_at').gt('seen_at', changesSince).order('seen_at'), 'booking_status_changes');
-  // Every boarding row, as the app loads them (useBoardings: all rows, cancelled included; #314)
-  const boardingCount = must(await db.from('boardings').select('id', { count: 'exact', head: true }), 'boardings count');
   const livePayments = must(await db.from('payments').select('id', { count: 'exact', head: true }).is('deleted_at', null), 'payments');
 
   return {
@@ -97,7 +95,6 @@ async function snapshot(now, previous) {
     queue,
     messages,
     boardings: boardings.map(({ dogs, ...b }) => ({ ...b, dog_night_rate: dogs?.night_rate ?? null })),
-    boardingCount,
     statusChanges,
     livePayments,
   };

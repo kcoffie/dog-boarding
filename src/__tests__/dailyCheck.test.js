@@ -11,7 +11,6 @@ import {
   rosterWindowsDue, checkRosters, checkNightly, checkScheduleRun, checkSiteAccess, checkQueue,
   checkIntegration, checkReconcile, checkAlerts, checkOverlaps, checkRates, checkRequests,
   checkChanges, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday, payRate,
-  checkBoardingRows, BOARDING_ROWS_WARN,
 } from '../lib/dailyCheck.js';
 import { nightRate as payNightRate } from '../utils/calculations.js';
 import { nightRate as sharedNightRate } from '../utils/nightRate.js';
@@ -432,33 +431,13 @@ describe('one snapshot, every check', () => {
       queue: { pending: 0, processing: 0, failed: 0 },
       messages: [msg('integration-check', '2026-12-02T19:00:00Z', '✅ passed'), msg('notify-4am', '2026-12-02T12:28:00Z', '')],
       boardings: [boarding('A1', 'd1', '2026-12-01', '2026-12-05')],
-      boardingCount: 410,
       statusChanges: [],
       livePayments: 0,
     };
     const { counts, exitCode } = summarize(evaluate(snap, WED_NOON));
-    // 3 rosters + 3 nightly + schedule + session + queue + integration + overlap + rates + boarding rows = 13
-    expect(counts).toEqual({ pass: 13, info: 1, warn: 0, fail: 0 });
+    // 3 rosters + 3 nightly + schedule + session + queue + integration + overlap + rates = 12
+    expect(counts).toEqual({ pass: 12, info: 1, warn: 0, fail: 0 });
     expect(exitCode).toBe(0);
-  });
-});
-
-describe('boarding rows: the app loads every one (#314)', () => {
-  it('warns from 800 boardings', () => {
-    expect(BOARDING_ROWS_WARN).toBe(800);
-  });
-  it('799 boardings pass', () => {
-    expect(checkBoardingRows(799)).toEqual([{ id: 'boarding-rows', key: 'count', status: 'pass', detail: '799 boardings (warn from 800)' }]);
-  });
-  it('800 boardings warn: plan loading a date range', () => {
-    expect(checkBoardingRows(800)).toEqual([{ id: 'boarding-rows', key: 'count', status: 'warn',
-      detail: '800 boardings (warn from 800): the app loads every one on each page load; plan loading a date range' }]);
-  });
-  it('no boardings pass', () => {
-    expect(checkBoardingRows(0)[0].status).toBe('pass');
-  });
-  it.each([[undefined], [null], [-1], [12.5], ['410']])('a count of %s warns, never a quiet pass', (count) => {
-    expect(checkBoardingRows(count)).toEqual([{ id: 'boarding-rows', key: 'unread', status: 'warn', detail: `boardings couldn't be counted (${count})` }]);
   });
 });
 
