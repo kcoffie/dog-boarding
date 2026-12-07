@@ -396,9 +396,10 @@ Every view that counts a night's dogs or money gets them from one function (`nig
 - The Calendar leaves cancelled boardings out entirely (day cells, Arriving/Staying/Departing, print view), not only out of its totals
 - **#399 (REQ-111):** a request, a declined request or an unknown status has no night in any view's count or money either (`countedBoardings`); the Calendar still lists live ones
 - The app can't add, edit or delete a boarding by hand (REQ-020 to REQ-023 removed), nor a dog (REQ-010 to REQ-013 removed, #351; deleting a dog used to delete its boardings)
+- **Every boarding is loaded (#314):** the app reads all boarding rows in pages (`fetchAllRows`), because one Supabase answer stops at 1,000 rows with no error. Pages are keyed by id (each asks for ids after the last one seen), so a row the sync edits while the list loads is still returned exactly once, and a server answering fewer rows than asked still gives every row. It stops at an empty page; an error on any page shows the error, never a short list; a page that adds no new row (the key ignored) is an error, not an endless loop. The list is then shown newest arrival first, then by id
 - Out of scope: the Revenue view (it shows the billed amount per booking, REQ-202) and the roster image (server side)
 
-**Tests:** `src/utils/calculations.test.js`, `src/__tests__/components/oneNightAcrossViews.test.jsx`, `src/__tests__/hooks/useBoardings.test.js`
+**Tests:** `src/utils/calculations.test.js`, `src/__tests__/components/oneNightAcrossViews.test.jsx`, `src/__tests__/hooks/useBoardings.test.js`, `src/__tests__/fetchAllRows.test.js`
 
 ---
 
