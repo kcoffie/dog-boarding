@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { fetchAllRows } from '../lib/fetchAllRows';
 import { useAuth } from '../context/AuthContext';
 
 export function useBoardings() {
@@ -18,12 +19,13 @@ export function useBoardings() {
     try {
       setLoading(true);
 
-      const { data, error } = await supabase
+      // Every row, in pages: one query with no range stops at Supabase's 1,000 (#314)
+      const data = await fetchAllRows((from, to) => supabase
         .from('boardings')
         .select('*')
-        .order('arrival_datetime', { ascending: false });
-
-      if (error) throw error;
+        .order('arrival_datetime', { ascending: false })
+        .order('id')
+        .range(from, to));
 
       // Transform from DB format to app format
       setBoardings(data.map(b => ({

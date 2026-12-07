@@ -7,14 +7,21 @@ vi.mock('../../context/AuthContext', () => ({
 }));
 
 // Create stable mock data reference
-const mockData = { boardings: [], error: null };
+const mockData = { boardings: [], error: null, orders: [] };
 
 vi.mock('../../lib/supabase', () => ({
   supabase: {
     from: vi.fn(() => ({
-      select: vi.fn(() => ({
-        order: vi.fn(() => Promise.resolve({ data: mockData.boardings, error: mockData.error })),
-      })),
+      // Answers range(from, to) as PostgREST does, cut at 1,000 rows (production's max-rows)
+      select: vi.fn(() => {
+        const query = {
+          order: vi.fn((column, opts) => { mockData.orders.push([column, opts]); return query; }),
+          range: vi.fn((from, to) => Promise.resolve(mockData.error
+            ? { data: null, error: mockData.error }
+            : { data: mockData.boardings.slice(from, Math.min(to + 1, from + 1000)), error: null })),
+        };
+        return query;
+      }),
       insert: vi.fn(() => ({
         select: vi.fn(() => ({
           single: vi.fn(() => Promise.resolve({
@@ -61,6 +68,7 @@ describe('REQ-036: useBoardings Hook (boardings come only from the sync)', () =>
       },
     ];
     mockData.error = null;
+    mockData.orders = [];
   });
 
   it('returns initial state with expected properties', () => {
@@ -101,6 +109,31 @@ describe('REQ-036: useBoardings Hook (boardings come only from the sync)', () =>
     });
 
     expect(result.current.boardings.length).toBe(2);
+  });
+
+  it('loads every boarding past Supabase\'s 1,000 rows per answer (#314)', async () => {
+    mockData.boardings = Array.from({ length: 1234 }, (_, i) => ({
+      id: `boarding-${i + 1}`, dog_id: 'dog-1',
+      arrival_datetime: '2024-01-10T10:00:00Z', departure_datetime: '2024-01-15T14:00:00Z',
+    }));
+    const { result } = renderHook(() => useBoardings());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.boardings.length).toBe(1234);
+    expect(result.current.boardings[1233].id).toBe('boarding-1234');
+  });
+
+  it('pages in a fixed order: newest arrival first, then id, so no row is skipped or repeated', async () => {
+    const { result } = renderHook(() => useBoardings());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(mockData.orders.slice(0, 2)).toEqual([['arrival_datetime', { ascending: false }], ['id', undefined]]);
+  });
+
+  it('an error while loading shows the error, not a short list', async () => {
+    mockData.error = { message: 'canceling statement due to statement timeout' };
+    const { result } = renderHook(() => useBoardings());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe('canceling statement due to statement timeout');
+    expect(result.current.boardings).toEqual([]);
   });
 
   describe('Boarding Data Structure', () => {

@@ -303,9 +303,25 @@ export function checkChanges(statusChanges, livePayments) {
   return out;
 }
 
+/** From this many boardings (all rows, cancelled included) the check warns (#314, Kate 2026-12-06). */
+export const BOARDING_ROWS_WARN = 800;
+
+/**
+ * How many boardings the app loads: it reads every row on each page load, in pages (fetchAllRows).
+ * From BOARDING_ROWS_WARN on = warn, so loading a date range is planned well before the list is slow
+ * or a page is lost. A count that isn't a number = warn (never a quiet pass).
+ * @param {number} count  every row of `boardings`
+ */
+export function checkBoardingRows(count) {
+  if (!Number.isInteger(count) || count < 0) return [result('boarding-rows', 'count', 'warn', `boardings couldn't be counted (${count})`)];
+  return count >= BOARDING_ROWS_WARN
+    ? [result('boarding-rows', 'count', 'warn', `${count} boardings (warn from ${BOARDING_ROWS_WARN}): the app loads every one on each page load; plan loading a date range`)]
+    : [result('boarding-rows', 'count', 'pass', `${count} boardings (warn from ${BOARDING_ROWS_WARN})`)];
+}
+
 /**
  * Every check on one snapshot.
- * @param {object} s  { cronRows, siteAccess, queue, messages, boardings, statusChanges, livePayments }
+ * @param {object} s  { cronRows, siteAccess, queue, messages, boardings, boardingCount, statusChanges, livePayments }
  * @param {Date} now
  */
 export function evaluate(s, now) {
@@ -323,6 +339,7 @@ export function evaluate(s, now) {
     ...checkRequests(s.boardings, now),
     ...checkUnknownStatus(s.boardings, now),
     ...checkChanges(s.statusChanges, s.livePayments),
+    ...checkBoardingRows(s.boardingCount),
   ];
 }
 
