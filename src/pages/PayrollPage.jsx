@@ -3,6 +3,7 @@ import { useData } from '../context/DataContext';
 import DateNavigator from '../components/DateNavigator';
 import DeletePaymentDialog from '../components/DeletePaymentDialog';
 import PaymentDialog from '../components/PaymentDialog';
+import PayBreakdownDialog from '../components/PayBreakdownDialog';
 import { getDateRange, businessTodayDate, daysBetween, toDateStr } from '../utils/dateUtils';
 import { nightLines } from '../utils/calculations';
 import { buildOutstanding } from '../utils/payroll';
@@ -55,6 +56,8 @@ export default function PayrollPage() {
   const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, payment: null });
   const [pageError, setPageError] = useState(null);
   const [showDeleted, setShowDeleted] = useState(false);
+  // The payment whose breakdown image is open (#314); only payments with stored lines have one.
+  const [breakdownFor, setBreakdownFor] = useState(null);
 
   const daysDiff = daysBetween(startDate, endDate) + 1;
   const dates = getDateRange(startDate, daysDiff);
@@ -380,12 +383,22 @@ export default function PayrollPage() {
                   <div className="mt-2 text-sm text-slate-600">
                     <span className="text-slate-400">Dates:</span> {formatDateRanges(payment.dates)}
                   </div>
-                  <button
-                    onClick={() => handleDeletePayment(payment)}
-                    className="mt-3 min-h-[44px] w-full px-3 py-2 text-sm font-medium text-red-600 bg-red-50 hover:bg-red-100 active:bg-red-200 rounded-lg transition-all select-none"
-                  >
-                    Delete Payment
-                  </button>
+                  <div className="mt-3 flex gap-2">
+                    {payment.nightLines && (
+                      <button
+                        onClick={() => setBreakdownFor(payment)}
+                        className="min-h-[44px] flex-1 px-3 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 rounded-lg transition-all select-none"
+                      >
+                        Breakdown
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDeletePayment(payment)}
+                      className="min-h-[44px] flex-1 px-3 py-2 text-sm font-medium text-red-600 bg-red-50 hover:bg-red-100 active:bg-red-200 rounded-lg transition-all select-none"
+                    >
+                      Delete Payment
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -422,7 +435,15 @@ export default function PayrollPage() {
                       <td className="px-4 py-3 text-sm text-slate-500 text-right">
                         {new Date(payment.paidDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {payment.nightLines && (
+                          <button
+                            onClick={() => setBreakdownFor(payment)}
+                            className="mr-4 text-sm font-medium text-slate-700 hover:text-slate-900 transition-colors"
+                          >
+                            Breakdown
+                          </button>
+                        )}
                         <button
                           onClick={() => handleDeletePayment(payment)}
                           className="text-sm font-medium text-red-600 hover:text-red-800 transition-colors"
@@ -457,6 +478,11 @@ export default function PayrollPage() {
             ))}
           </ul>
         </div>
+      )}
+
+      {/* Pay breakdown image (#314): Print, Share, Download */}
+      {breakdownFor && (
+        <PayBreakdownDialog key={breakdownFor.id} payment={breakdownFor} onClose={() => setBreakdownFor(null)} />
       )}
 
       {/* Payment Dialog */}
