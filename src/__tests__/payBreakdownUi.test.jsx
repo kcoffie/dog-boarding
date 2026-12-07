@@ -15,6 +15,8 @@ const { default: PayrollPage } = await import('../pages/PayrollPage');
 const { default: PayBreakdownDialog } = await import('../components/PayBreakdownDialog');
 const { loadBreakdownImage, breakdownFileName, printImage, PRINT_ID } = await import('../lib/payBreakdownClient');
 
+// A plain fake: a real Response with a jsdom Blob fails on some Node versions (CI).
+const okPng = () => ({ ok: true, status: 200, blob: async () => new Blob(['png'], { type: 'image/png' }) });
 const ID = '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f';
 const LINES = { '2099-06-15': { percentage: 65, dogs: [], gross: 0, share: 0, dayDogs: [], dayGross: 0, credit: 0 } };
 const pay = (over = {}) => ({
@@ -52,7 +54,7 @@ describe('REQ-046: the Breakdown button in Payment History', () => {
   });
 
   it('pressing it opens the viewer for that payment', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['png']), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn(async () => okPng()));
     useData.mockReturnValue(pageData([pay()]));
     render(<PayrollPage />);
     fireEvent.click(screen.getAllByRole('button', { name: 'Breakdown' })[0]);
@@ -184,7 +186,7 @@ describe('REQ-046: Print prints only the picture', () => {
 
 describe('REQ-046: fetching the image', () => {
   it('asks as the signed-in user, never from a cache', async () => {
-    const fetchSpy = vi.fn(async () => new Response(new Blob(['png']), { status: 200 }));
+    const fetchSpy = vi.fn(async () => okPng());
     vi.stubGlobal('fetch', fetchSpy);
     await loadBreakdownImage(ID);
     expect(fetchSpy).toHaveBeenCalledWith(`/api/roster-image?kind=pay&payment=${ID}`, {

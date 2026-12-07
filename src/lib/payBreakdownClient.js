@@ -1,4 +1,3 @@
-import { supabase } from './supabase';
 
 /**
  * The browser side of the pay breakdown (#314): fetching the image and naming the file.
@@ -12,6 +11,8 @@ import { supabase } from './supabase';
  * @returns {Promise<Blob>}
  */
 export async function loadBreakdownImage(paymentId) {
+  // Loaded on use, so the Payroll page doesn't need the Supabase client just to show a button.
+  const { supabase } = await import('./supabase');
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token ?? '';
   const res = await fetch(`/api/roster-image?kind=pay&payment=${encodeURIComponent(paymentId)}`, {
