@@ -61,7 +61,7 @@ Since this cron runs once a day, the cost of an unconditional re-auth is one HTT
 ## Job 2: `cron-schedule` (`api/cron-schedule.js`)
 
 ### What it does
-Fetches schedule pages from the AGYD site, extracts all appointment links, filters out non-boarding appointments (DC, ADD, etc.), and enqueues boarding candidates into `sync_queue`. Also ingests all daytime activity (DC + PG appointments) into `daytime_appointments` using `parseDaytimeSchedulePage`.
+Fetches schedule pages from the AGYD site, extracts all appointment links, filters out non-boarding appointments (DC, ADD, etc.), and enqueues boarding candidates into `sync_queue`. Also saves all daytime activity (DC + PG appointments) into `daytime_appointments` and marks the visits the schedule no longer shows (#387).
 
 ### How it works
 
@@ -111,14 +111,18 @@ Current patterns:
 A re-queue stores the scan's URL and title, merges meta (keeping a stored `external_pet_id`), and clears `detail_skip`. An item whose page **redirected** (#344, REQ-660) is marked `detail_redirect`, not `detail_skip`, so a URL change does re-queue it: an edited stay's old URL redirects and its new one must be read. Measured 2026-10-23: of the 74 items that had redirected, 1 was re-queued since 10-20, so this costs about one request per URL change, half what following the redirect cost. The `schedule` `cron_health` row reports `requeuedEdited` and `urlChangesIgnored`: `requeuedEdited` should be near 0 on most days. Before #278, every scan re-queued about 30 PG series and the backlog grew without end.
 
 #### Daytime ingestion (bonus pass)
-On the same HTML already fetched, calls `parseDaytimeSchedulePage()` and `upsertDaytimeAppointments()` to keep `daytime_appointments` fresh. No extra HTTP requests.
+On the same HTML already fetched, parses the daytime visits (`parseDaytimeSchedulePageDetailed()`) and saves each page with `saveDaytimePage()`, which calls the database function `sync_daytime_page` (migration 035, #387, REQ-613). No extra HTTP requests.
+
+A page **judges** the days of its week (Sunday to Saturday of the URL's date) on which it shows a DC/PG visit. On a judged day, the current DC/PG rows the page doesn't show are marked `gone_at` (never deleted); a later page that shows the visit again clears it. A page judges no day when its fetch was redirected to another week or the parser skipped a visit. A judged day where more than half of its current series would go is **held** (nothing marked) and reported. Only rows last seen before the page was fetched are marked, so concurrent runs never mark each other's newer rows.
+
+The `schedule` `cron_health` row carries `daytimeUpserted`, `daytimeGone`, `daytimeHeld` (dates), `daytimeErrors` and `daytimeUnjudged` (pages). Any held date, failed save or unjudged page makes the row a `failure`, so ops watch alerts, with messages such as `daytime visits not marked on 2026-12-09: more than half would go (check the schedule page)` and `2 schedule page(s) judged no day (redirected, or visits the parser couldn't read)`. See the RUNBOOK, "Daytime visits held or not judged".
 
 #### Session expiry detection
 If the schedule page HTML contains both `"login"` and `"password"`, the session has been rejected. The cron clears the stored session (`clearSiteSession`) and returns — `cron-auth` will re-authenticate the next night.
 
 ### Outputs
 - Enqueues boarding candidates into `sync_queue` (type=`appointment`)
-- Upserts daytime events into `daytime_appointments`
+- Saves daytime events into `daytime_appointments` and marks those the schedule no longer shows (`gone_at`)
 - Advances cursor in `sync_settings.schedule_cursor_date`
 - Writes `cron_health` row (`schedule`)
 
@@ -238,7 +242,7 @@ Security: all three handlers check `Authorization: Bearer {CRON_SECRET}` before 
 | `src/lib/scraper/extraction.js` | `fetchAppointmentDetails()` — detail page parser |
 | `src/lib/scraper/mapping.js` | `mapAndSaveAppointment()` — DB upsert orchestrator |
 | `src/lib/scraper/forms.js` | `fetchAndStoreBoardingForm()` — boarding form fetcher |
-| `src/lib/scraper/daytimeSchedule.js` | `parseDaytimeSchedulePage()`, `upsertDaytimeAppointments()` |
+| `src/lib/scraper/daytimeSchedule.js` | `parseDaytimeSchedulePageDetailed()`, `judgedDates()`, `wasRedirected()`, `saveDaytimePage()` |
 
 ---
 

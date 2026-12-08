@@ -11,7 +11,8 @@
 --     Service role only.
 --  3. Existing rows: seen_at starts as synced_at; gone_at null. Older weeks stay unmarked (Kate, 12-08).
 --
--- Runs in one transaction. Then run supabase/checks/035_daytime_gone_check.sql (must read ALL PASS).
+-- Runs in one transaction. Then run supabase/checks/035_daytime_gone_check.sql (must read ALL PASS), both
+-- before the #387 code deploys: the roster's read filters gone_at and fails without the column.
 --
 -- @requirements REQ-613
 
@@ -19,7 +20,10 @@ BEGIN;
 
 ALTER TABLE daytime_appointments ADD COLUMN seen_at timestamptz;
 ALTER TABLE daytime_appointments ADD COLUMN gone_at timestamptz;
+-- The backfill is not a change to the visits: keep updated_at (the roster's "as of" fallback) as it was
+ALTER TABLE daytime_appointments DISABLE TRIGGER daytime_appointments_set_updated_at;
 UPDATE daytime_appointments SET seen_at = synced_at;
+ALTER TABLE daytime_appointments ENABLE TRIGGER daytime_appointments_set_updated_at;
 -- A default so the code running before the deploy (a plain upsert, no seen_at) keeps writing.
 ALTER TABLE daytime_appointments ALTER COLUMN seen_at SET DEFAULT now();
 ALTER TABLE daytime_appointments ALTER COLUMN seen_at SET NOT NULL;

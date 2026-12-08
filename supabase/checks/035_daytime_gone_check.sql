@@ -1,4 +1,5 @@
--- Check for migration 035 (#387). Run it in the Supabase SQL editor AFTER the migration, as one run.
+-- Check for migration 035 (#387). Run it in the Supabase SQL editor right AFTER the migration and BEFORE
+-- merging the code, as one run: case 1 ("every existing row is current") holds only until real marks exist.
 -- It uses synthetic visits on 2099 dates (IDs starting "CHK035"), so it touches no real row.
 --
 -- It ALWAYS ends in an error, on purpose: the error rolls everything back (nothing is left behind)

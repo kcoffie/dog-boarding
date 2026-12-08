@@ -868,6 +868,7 @@ describe('REQ-109 runScheduleSync', () => {
   // Pages on Mon 10-19: this week (10-18 to 10-24), next week (10-25 to 10-31), cursor week (11-15 to 11-21)
   const dc = (id, day) => ({ external_id: id, appointment_date: day, service_category: 'DC' });
 
+  /** @requirements REQ-613 */
   it('REQ-613: saves each page on its own, with the days of its week that show a DC/PG visit', async () => {
     const thisWeek = [dc('d1', '2026-10-19'), dc('d2', '2026-10-16'), { ...dc('b1', '2026-10-20'), service_category: 'Boarding' }];
     const nextWeek = [dc('d3', '2026-10-27')];
@@ -899,6 +900,7 @@ describe('REQ-109 runScheduleSync', () => {
     expect(result.daytimeUnjudged).toBe(0);
   });
 
+  /** @requirements REQ-613 */
   it('REQ-613: a page with a visit the parser skipped judges no day, and is counted', async () => {
     parseDaytimeSchedulePageDetailed.mockReturnValueOnce({ rows: [dc('d1', '2026-10-19')], skipped: 1 });
     const result = await runScheduleSync(makeDb({ cursor: '2026-11-16' }));
@@ -906,6 +908,7 @@ describe('REQ-109 runScheduleSync', () => {
     expect(result.daytimeUnjudged).toBe(1);
   });
 
+  /** @requirements REQ-613 */
   it('REQ-613: a page redirected to another week judges no day; one moved within its week still does', async () => {
     parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [dc('d1', '2026-10-19'), dc('d3', '2026-10-27')], skipped: 0 });
     authenticatedFetch.mockImplementation((url) => Promise.resolve({

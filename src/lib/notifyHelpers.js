@@ -34,7 +34,9 @@ const BASE_URL = process.env.VITE_EXTERNAL_SITE_URL || 'https://agirlandyourdog.
  *   3. authenticatedFetch throws (other) → { refreshed: false, warning: 'Schedule fetch failed: ...' }
  *   4. rows.length === 0 + large HTML   → { refreshed: true, rowCount: 0, warning: '...access-denied...' }
  *   5. rows.length === 0 + small HTML   → { refreshed: true, rowCount: 0, warning: '...small/empty...' }
- *   6. Upsert has errors               → { refreshed: true, rowCount: N, warning: null }
+ *   6. Saved                            → { refreshed: true, rowCount: N, warning: null }, or a warning for a held
+ *      day or a page that judged no day (#387)
+ *   6a. Save failed                     → { refreshed: false, rowCount: 0, warning: '...saving it failed...' }
  *   7. Unexpected error (outer catch)   → { refreshed: false, warning: 'Unexpected refresh error: ...' }
  *
  * @param {import('@supabase/supabase-js').SupabaseClient} supabase
@@ -117,16 +119,15 @@ export async function refreshDaytimeSchedule(supabase, date) {
     console.log(`[Notify/Refresh] Saved ${upserted} rows, marked ${marked} gone${held.length ? `, held ${held.join(', ')}` : ''}${errors ? ', save failed' : ''}`);
 
     // A failed save or a held day alerts (through the caller's refresh alert): never silent
-    const saveWarning = errors > 0
-      ? 'Schedule fetched but saving it failed: the roster uses the last saved data'
-      : held.length > 0
-        ? `Schedule fetched, but ${held.join(', ')} would lose more than half its visits: not marked (check the schedule page)`
-        : null;
+    const saveFailed = errors > 0 ? 'Schedule fetched but saving it failed: the roster uses the last saved data' : null;
+    const heldWarning = held.length > 0
+      ? `Schedule fetched, but ${held.join(', ')} would lose more than half its visits: not marked (check the schedule page)`
+      : null;
     const notJudged = redirected || skipped > 0
       ? `Schedule fetched but no day judged (${redirected ? 'the page was redirected' : `${skipped} visit(s) unreadable`}): removed visits stay on the roster until the next good read`
       : null;
 
-    return { refreshed: errors === 0, rowCount: upserted, warning: parseWarning ?? saveWarning ?? notJudged };
+    return { refreshed: errors === 0, rowCount: upserted, warning: saveFailed ?? parseWarning ?? heldWarning ?? notJudged }; // one alert a day: a failed save first
 
   } catch (err) {
     console.warn(`[Notify/Refresh] Unexpected error: ${err.message} — continuing with stale DB data`);

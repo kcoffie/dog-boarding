@@ -284,6 +284,7 @@ describe('getPictureOfDay diff logic', () => {
     expect(worker.removedCount).toBe(0);
   });
 
+  /** @requirements REQ-613 */
   it('a visit the schedule no longer shows is not on the roster (#387, REQ-613)', async () => {
     const current = appt({ series_id: 'CUR001', pet_names: ['Milo'] });
     const gone = appt({ external_id: 'GONE01', series_id: 'GON001', pet_names: ['Tasha'], gone_at: '2026-03-05T16:00:00Z' });
