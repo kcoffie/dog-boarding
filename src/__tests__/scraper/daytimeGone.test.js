@@ -113,6 +113,12 @@ describe('REQ-613: a redirected fetch', () => {
     expect(wasRedirected({ url: 'https://site.example/schedule/days-7/2026/11/29' }, asked, date)).toBe(true);
   });
 
+  it('a query string on the same week is the same page; an extra path segment is not a week page', () => {
+    expect(wasRedirected({ redirected: true, url: 'https://site.example/schedule/days-7/2026/12/8?view=all' }, asked, date)).toBe(false);
+    expect(wasRedirected({ redirected: true, url: 'https://site.example/schedule/days-7/2026/12/8/login' }, asked, date)).toBe(true);
+    expect(wasRedirected({ redirected: true, url: 'https://site.example/schedule/days-7/2026/12/8x' }, asked, date)).toBe(true);
+  });
+
   it('to the same week under another day is the same page', () => {
     expect(wasRedirected({ redirected: true, url: 'https://site.example/schedule/days-7/2026/12/6' }, asked, date)).toBe(false);
     expect(wasRedirected({ redirected: true, url: 'https://site.example/schedule/days-7/2026/12/12/' }, asked, date)).toBe(false);
@@ -132,6 +138,18 @@ describe('REQ-613: saving a page', () => {
   it('a database error is reported as one error, never thrown', async () => {
     const rpc = vi.fn(async () => ({ data: null, error: { message: 'down', code: '500' } }));
     expect(await saveDaytimePage({ rpc }, { rows, judged: [], fetchedAt: '2026-12-08T16:00:00.000Z' })).toEqual({ upserted: 0, marked: 0, held: [], errors: 1 });
+  });
+
+  it('no result from the database is a failed save, never a crash', async () => {
+    for (const data of [null, 'ok']) {
+      const rpc = vi.fn(async () => ({ data, error: null }));
+      expect(await saveDaytimePage({ rpc }, { rows, judged: [], fetchedAt: '2026-12-08T16:00:00.000Z' })).toEqual({ upserted: 0, marked: 0, held: [], errors: 1 });
+    }
+  });
+
+  it('missing counts read as zero', async () => {
+    const rpc = vi.fn(async () => ({ data: { held: ['2026-12-09'] }, error: null }));
+    expect(await saveDaytimePage({ rpc }, { rows, judged: [], fetchedAt: '2026-12-08T16:00:00.000Z' })).toEqual({ upserted: 0, marked: 0, held: ['2026-12-09'], errors: 0 });
   });
 
   it('no held list from the database reads as none held', async () => {

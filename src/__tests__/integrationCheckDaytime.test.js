@@ -5,7 +5,7 @@
  * @requirements REQ-613, REQ-620
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { compareDaytimeResults, siteToday } from '../../scripts/integration-check.js';
+import { compareDaytimeResults, siteToday, queryDbDaytimeAppointments } from '../../scripts/integration-check.js';
 
 const ts = (iso) => Date.parse(iso) / 1000;
 const dom = (id, iso, petName = 'Synthetic') => ({ id, dayTs: ts(iso), title: 'DC:FT', petName });
@@ -65,5 +65,43 @@ describe('REQ-613: daytime visits compared both ways', () => {
 
   it('nothing on either side passes', () => {
     expect(compareDaytimeResults([], [], '2026-12-08')).toEqual({ passed: true, issues: [], domCount: 0, dbCount: 0 });
+  });
+});
+
+describe('REQ-613: the database side is the current DC/PG rows for the given day', () => {
+  function fakeDb(result) {
+    const calls = [];
+    const chain = new Proxy({}, {
+      get(_t, name) {
+        if (name === 'then') return (resolve) => resolve(result);
+        return (...args) => { calls.push([name, ...args]); return chain; };
+      },
+    });
+    return { db: { from: (t) => { calls.push(['from', t]); return chain; } }, calls };
+  }
+
+  it('asks for that day, DC/PG, not gone, with pet names', async () => {
+    const { db, calls } = fakeDb({ data: [], error: null });
+    await queryDbDaytimeAppointments(db, '2026-12-08');
+    expect(calls).toEqual([
+      ['from', 'daytime_appointments'],
+      ['select', 'external_id, service_category, title, pet_names'],
+      ['eq', 'appointment_date', '2026-12-08'],
+      ['in', 'service_category', ['DC', 'PG']],
+      ['is', 'gone_at', null],
+    ]);
+  });
+
+  it('labels a row with its pet names', async () => {
+    const { db } = fakeDb({ data: [{ external_id: 'A', service_category: 'DC', title: 'DC:FT', pet_names: ['Ace', 'Bo'] }, { external_id: 'B', service_category: 'PG', title: 'PG', pet_names: null }], error: null });
+    expect(await queryDbDaytimeAppointments(db, '2026-12-08')).toEqual([
+      { external_id: 'A', service_category: 'DC', title: 'DC:FT', petName: 'Ace, Bo' },
+      { external_id: 'B', service_category: 'PG', title: 'PG', petName: '' },
+    ]);
+  });
+
+  it('no data is no rows; an error is thrown', async () => {
+    expect(await queryDbDaytimeAppointments(fakeDb({ data: null, error: null }).db, '2026-12-08')).toEqual([]);
+    await expect(queryDbDaytimeAppointments(fakeDb({ data: null, error: new Error('down') }).db, '2026-12-08')).rejects.toThrow('down');
   });
 });

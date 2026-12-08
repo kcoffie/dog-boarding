@@ -330,7 +330,7 @@ export function siteToday(now = new Date()) {
   return siteNow(now).slice(0, 10);
 }
 
-async function queryDbDaytimeAppointments(supabase, todayStr) {
+export async function queryDbDaytimeAppointments(supabase, todayStr) {
   console.log('[IntegCheck] Querying DB for current DC/PG daytime appointments on %s...', todayStr);
 
   // The rows the roster reads (#387): DC/PG, still on the schedule

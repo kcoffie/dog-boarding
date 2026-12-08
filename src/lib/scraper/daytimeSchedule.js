@@ -368,7 +368,14 @@ export async function saveDaytimePage(supabase, { rows, judged, fetchedAt }) {
     logWarn(`Saving the page failed: ${error.message} (code: ${error.code})`);
     return { upserted: 0, marked: 0, held: [], errors: 1 };
   }
-  const held = Array.isArray(data?.held) ? data.held : [];
-  log(`Saved ${data.upserted} daytime visits; marked ${data.marked} gone on ${judged.join(', ') || 'no date'}${held.length ? `; held ${held.join(', ')}` : ''}`);
-  return { upserted: data.upserted, marked: data.marked, held, errors: 0 };
+  // The function always returns its counts: without them the save can't be confirmed
+  if (data === null || typeof data !== 'object') {
+    logWarn('Saving the page returned no result');
+    return { upserted: 0, marked: 0, held: [], errors: 1 };
+  }
+  const held = Array.isArray(data.held) ? data.held : [];
+  const upserted = data.upserted ?? 0;
+  const marked = data.marked ?? 0;
+  log(`Saved ${upserted} daytime visits; marked ${marked} gone on ${judged.join(', ') || 'no date'}${held.length ? `; held ${held.join(', ')}` : ''}`);
+  return { upserted, marked, held, errors: 0 };
 }

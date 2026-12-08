@@ -250,6 +250,7 @@ describe('REQ-613: the refresh saves the page with the days it judges', () => {
     expect(page.judged).toEqual(['2026-03-20', '2026-03-21']);
     expect(Date.parse(page.fetchedAt)).toBeGreaterThanOrEqual(before - 1);
     expect(Date.parse(page.fetchedAt)).toBeLessThanOrEqual(Date.now());
+    expect(authenticatedFetch.mock.calls[0][0]).toMatch(/\/schedule\/days-7\/2026\/3\/20$/);
   });
 
   it('a page redirected to another week judges no day, and says so', async () => {
@@ -266,11 +267,11 @@ describe('REQ-613: the refresh saves the page with the days it judges', () => {
     expect(result.warning).toBe('Schedule fetched but no day judged (1 visit(s) unreadable): removed visits stay on the roster until the next good read');
   });
 
-  it('a held day is a warning naming the day', async () => {
-    saveDaytimePage.mockResolvedValue({ upserted: 2, marked: 0, held: ['2026-03-20'], errors: 0 });
+  it('held days are a warning naming each day', async () => {
+    saveDaytimePage.mockResolvedValue({ upserted: 2, marked: 0, held: ['2026-03-19', '2026-03-20'], errors: 0 });
     const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
     expect(result.refreshed).toBe(true);
-    expect(result.warning).toBe('Schedule fetched, but 2026-03-20 would lose more than half its visits: not marked (check the schedule page)');
+    expect(result.warning).toBe('Schedule fetched, but 2026-03-19, 2026-03-20 would lose more than half its visits: not marked (check the schedule page)');
   });
 
   it('a failed save is not a refresh, and is a warning', async () => {
