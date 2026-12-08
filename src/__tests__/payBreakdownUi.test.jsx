@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Pay breakdown in the app (#314): the Breakdown button, the viewer (Print, Share, Download) and
  * fetching the image as the signed-in user.

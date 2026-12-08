@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * #396: a night edit that matches no row (the night was cleared or re-set in another tab, or its
  * employee deleted, since the page loaded) must not look saved. Expected behaviour from REQ-033.

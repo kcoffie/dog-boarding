@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Send a Question, browser half: the request carries the signed-in user's access token and no
  * username (the server names the sender from the verified user).

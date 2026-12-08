@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * BoardingFormModal component tests
  * @requirements REQ-506, REQ-508

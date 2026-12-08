@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * #353 PR 2 (= #350 PR 2): the screens read booking times as the booking site shows them.
  * Booking times are San Francisco clock times written as UTC (ADR-009): the site shows

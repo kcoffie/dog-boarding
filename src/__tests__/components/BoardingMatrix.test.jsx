@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * BoardingMatrix component tests — form link color coding
  * @requirements REQ-507

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Schedule page parsing tests
  * @requirements REQ-101

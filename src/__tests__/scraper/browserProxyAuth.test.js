@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * The browser's sync-proxy calls carry the signed-in user's Supabase token, read fresh on every call.
  * Expected values come from REQ-656's acceptance criteria.
@@ -12,7 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const getSession = vi.fn();
 vi.mock('../../lib/supabase.js', () => ({ supabase: { auth: { getSession } } }));
 
-const { authenticatedFetch, clearSession, SiteThrottled, SiteBlocked, resetSiteStop } = await import('../../lib/scraper/auth.js');
+const { authenticatedFetch, clearSession, setSession, SiteThrottled, SiteBlocked, resetSiteStop } = await import('../../lib/scraper/auth.js');
 
 const fetchFn = vi.fn();
 const PAGE = 'https://agirlandyourdog.com/schedule';
@@ -119,5 +120,20 @@ describe('REQ-657: Sync Now in the browser never holds the session and stops whe
     const res = await authenticatedFetch('https://agirlandyourdog.com/schedule/a/ABC/1', { redirect: 'manual' });
     expect(res.status).toBe(302);
     expect(res.headers.get('Location')).toBe('https://agirlandyourdog.com/schedule');
+  });
+});
+
+// #445: tests now run in Node by default, so this jsdom file is the only place window exists. A
+// window alone must not send a fetch to the proxy: in test mode the fetch goes to the page directly.
+describe('REQ-656: a window in test mode is not the browser', () => {
+  it('fetches the page itself with the stored session, not /api/sync-proxy', async () => {
+    vi.stubEnv('MODE', 'test');
+    setSession('sid=abc');
+    fetchFn.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '<p>ok</p>' });
+    await authenticatedFetch(PAGE);
+    const [url, init] = fetchFn.mock.calls[0];
+    expect(url).toBe(PAGE);
+    expect(init.headers.Cookie).toBe('sid=abc');
+    expect(getSession).not.toHaveBeenCalled();
   });
 });
