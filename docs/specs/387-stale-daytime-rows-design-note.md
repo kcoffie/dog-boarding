@@ -1,6 +1,6 @@
 # #387 design note: daytime visits the site no longer shows stay in the database and can reach the roster
 
-**Status:** architect: proceed with changes (2026-12-08); all 12 findings folded in below. Kate's decisions next. No code yet.
+**Status:** architect: proceed with changes (2026-12-08); all 12 findings folded in below. Kate's decisions (2026-12-08) at the end.
 
 ## Problem
 `daytime_appointments` is only ever upserted, keyed on `(external_id, appointment_date)` (`upsertDaytimeAppointments`, `src/lib/scraper/daytimeSchedule.js:296-329`). Nothing removes or marks a row once the site stops showing it. The roster reads every DC/PG row for today and yesterday with no check that it is current (`queryAppointmentsByDate`, `src/lib/pictureOfDay.js:90-98`), so:
@@ -85,3 +85,9 @@ No new secret, job or service. A new function, executable by the service role on
 2. Older weeks: leave them (recommended) or run the check-in cleanup SQL?
 3. The series stop at "more than half of a date's series": hold and report (recommended), or hold silently and let the IC catch it?
 4. First day: the first roster send after deploy goes out as an update with about 6 dogs moved or removed. Fine, or deploy after the day's last send?
+
+## Kate's answers (2026-12-08)
+1. Mark (A).
+2. Leave older weeks unmarked; no cleanup SQL.
+3. A held date is reported (nightly alert, refresh warning).
+4. No special deploy timing: the first send after deploy goes out as an update.

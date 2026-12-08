@@ -1399,6 +1399,25 @@ Vercel crons call `/api/notify` at three windows each weekday morning (REQ-658, 
 
 ---
 
+### REQ-613: A visit the schedule no longer shows leaves the roster
+**Added:** #387 (2026-12-08) | **Status:** In progress
+
+A daytime (DC/PG) visit stays current only while the booking site's schedule shows it. Design: `docs/specs/387-stale-daytime-rows-design-note.md`.
+
+**Acceptance Criteria:**
+- Each schedule page read (nightly scan, Integration Check, roster refresh) is saved with `sync_daytime_page` (migration 035): its rows become current (`gone_at` null, `seen_at` = when the page was fetched)
+- A page judges a date only when its fetch was not redirected, the parser skipped no visit on it, the date is in the page's week, and the page showed at least one DC/PG visit on that date
+- On a judged date, a DC/PG row the page didn't show is marked gone (`gone_at`); Boarding rows are never marked
+- A check-in leftover (old ID, same series) is marked like any removed visit; the new ID is current
+- A row a newer read wrote or marked is never changed by an older read finishing later
+- A date where more than half of its current series would go is held (nothing marked) and reported
+- The roster and the Integration Check read only current rows (`gone_at is null`)
+- Booking-site requests: none added
+
+**Tests:** `src/__tests__/daytimeGoneMigration.test.js`
+
+---
+
 ## v4.3 — Integration Check
 
 ### REQ-620: Automated DB vs Live Schedule Check
