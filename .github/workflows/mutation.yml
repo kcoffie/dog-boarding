@@ -36,7 +36,7 @@ jobs:
   mutation:
     name: Mutation (ratchet)
     runs-on: ubuntu-latest
-    timeout-minutes: 120  # full runs take 67–83 min and grow with the code; a timeout saves no cache, so every later run would be full too (#441)
+    timeout-minutes: 120  # a timeout saves no cache, so every later run would be full too (#441). Full runs took 67–125 min until static mutants were skipped (#445)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

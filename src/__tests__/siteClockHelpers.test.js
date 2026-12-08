@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * #353 PR 2: the night/day helpers and the upcoming-forms filter read booking times as
  * San Francisco clock times written as UTC (ADR-009): 10:00Z is 10:00am on its UTC date.

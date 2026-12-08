@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Smoke tests for MessageLogPage.
  * @requirements REQ-v5.0-F2

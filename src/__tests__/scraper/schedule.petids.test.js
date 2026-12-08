@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Tests for petIds extraction from schedule page HTML (REQ-500)
  */

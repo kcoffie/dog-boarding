@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * SyncSettings component tests
  * @requirements REQ-107

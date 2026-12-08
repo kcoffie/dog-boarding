@@ -13,7 +13,7 @@ const localStorageMock = {
   removeItem: vi.fn(),
   clear: vi.fn(),
 };
-// Node-environment tests (// @vitest-environment node) have no window.
+// Node-environment tests (the default, #445) have no window.
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, 'localStorage', { value: localStorageMock });
 }

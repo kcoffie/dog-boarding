@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * useSyncSettings hook tests
  * @requirements REQ-107

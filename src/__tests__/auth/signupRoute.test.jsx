@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * No self sign-up: an old /signup link lands on the login page.
  * @requirements REQ-001

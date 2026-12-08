@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * The browser's sync-proxy calls carry the signed-in user's Supabase token, read fresh on every call.
  * Expected values come from REQ-656's acceptance criteria.

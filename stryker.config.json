@@ -29,6 +29,7 @@
     "fileName": "out/mutation.json"
   },
   "timeoutMS": 20000,
+  "ignoreStatic": true,
   "thresholds": {
     "high": 80,
     "low": 60,

@@ -211,7 +211,10 @@ export default defineConfig({
   ],
   test: {
     globals: true,
-    environment: 'jsdom',
+    // Plain Node by default; a test that renders or needs the DOM starts with
+    // `// @vitest-environment jsdom`. Setting jsdom up per file was most of each suite run's
+    // cost, and Stryker reruns the whole suite many times (#445).
+    environment: 'node',
     setupFiles: './src/test/setup.js',
     css: true,
     // Stryker's sandbox copies the whole repo; never collect its copies as tests.
