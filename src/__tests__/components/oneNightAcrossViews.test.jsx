@@ -33,7 +33,6 @@ const data = (overrides = {}) => ({
   payments: [],
   addPayment: vi.fn(),
   deletePayment: vi.fn(),
-  queryDaytimePetNames: vi.fn().mockResolvedValue({}),
   ...overrides,
 });
 

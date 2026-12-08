@@ -13,9 +13,10 @@ vi.mock('../../lib/scraper/syncSettingsRow.js', () => ({ readSettingsRow: vi.fn(
 vi.mock('../../lib/scraper/syncQueue.js', async (importOriginal) => ({
   ...(await importOriginal()), enqueue: vi.fn(async () => 'queued'), getQueueDepth: vi.fn(async () => 0), requeueForRestore: vi.fn(),
 }));
-vi.mock('../../lib/scraper/daytimeSchedule.js', () => ({
-  parseDaytimeSchedulePage: vi.fn(() => [{ external_id: 'BKCALW01', appointment_date: '2026-11-30', status: 6 }]),
-  upsertDaytimeAppointments: vi.fn(async (_db, rows) => ({ upserted: rows.length, errors: 0 })),
+vi.mock('../../lib/scraper/daytimeSchedule.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  parseDaytimeSchedulePageDetailed: vi.fn(() => ({ rows: [{ external_id: 'BKCALW01', appointment_date: '2026-11-30', status: 6 }], skipped: 0 })),
+  saveDaytimePage: vi.fn(async (_db, page) => ({ upserted: page.rows.length, marked: 0, held: [], errors: 0 })),
 }));
 vi.mock('../../lib/scraper/bookingStatus.js', async (importOriginal) => ({
   ...(await importOriginal()),

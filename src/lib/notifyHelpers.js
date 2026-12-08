@@ -10,7 +10,7 @@
 
 import { getSiteSession, clearSiteSession } from './scraper/siteAccess.js';
 import { setSession, authenticatedFetch, SiteThrottled } from './scraper/auth.js';
-import { parseDaytimeSchedulePage, upsertDaytimeAppointments } from './scraper/daytimeSchedule.js';
+import { parseDaytimeSchedulePageDetailed, judgedDates, wasRedirected, saveDaytimePage } from './scraper/daytimeSchedule.js';
 
 const BASE_URL = process.env.VITE_EXTERNAL_SITE_URL || 'https://agirlandyourdog.com';
 
@@ -39,7 +39,8 @@ const BASE_URL = process.env.VITE_EXTERNAL_SITE_URL || 'https://agirlandyourdog.
  *
  * @param {import('@supabase/supabase-js').SupabaseClient} supabase
  * @param {Date} date - Local Date for the day being notified (usually today)
- * @returns {Promise<{ refreshed: boolean, rowCount: number, warning: string|null }>}
+ * @returns {Promise<{ refreshed: boolean, rowCount: number, warning: string|null }>}  warning: a failed fetch, parse
+ *   or save, a held day, or a page that judged no day (#387)
  */
 export async function refreshDaytimeSchedule(supabase, date) {
   // Outer try/catch ensures this function NEVER throws — every exit path returns
@@ -70,10 +71,13 @@ export async function refreshDaytimeSchedule(supabase, date) {
     console.log(`[Notify/Refresh] Fetching schedule for ${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')} from ${url}`);
 
     let html;
+    let redirected;
+    const fetchedAt = new Date().toISOString();
     try {
       const response = await authenticatedFetch(url);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       html = await response.text();
+      redirected = wasRedirected(response, url, date);
     } catch (err) {
       // SESSION_EXPIRED: clear the cached session so cron-auth re-authenticates.
       if (err.message === 'SESSION_EXPIRED') {
@@ -94,8 +98,9 @@ export async function refreshDaytimeSchedule(supabase, date) {
 
     console.log(`[Notify/Refresh] Fetched HTML — ${html.length} bytes`);
 
-    const rows = parseDaytimeSchedulePage(html);
-    console.log(`[Notify/Refresh] Parsed ${rows.length} daytime events`);
+    const { rows, skipped } = parseDaytimeSchedulePageDetailed(html);
+    const judged = judgedDates({ rows, skipped, redirected, pageDate: date });
+    console.log(`[Notify/Refresh] Parsed ${rows.length} daytime events; judges ${judged.join(', ') || 'no date'}`);
 
     let parseWarning = null;
     if (rows.length === 0) {
@@ -107,14 +112,21 @@ export async function refreshDaytimeSchedule(supabase, date) {
       parseWarning = `Schedule fetched (${html.length} bytes) but 0 daytime events parsed — ${sizeNote}`;
     }
 
-    const { upserted, errors } = await upsertDaytimeAppointments(supabase, rows);
-    if (errors > 0) {
-      console.warn(`[Notify/Refresh] Upsert completed with ${errors} error(s) — ${upserted} rows written`);
-    } else {
-      console.log(`[Notify/Refresh] Upserted ${upserted} rows`);
-    }
+    // #387: save the page and mark the judged days' visits it no longer shows
+    const { upserted, marked, held, errors } = await saveDaytimePage(supabase, { rows, judged, fetchedAt });
+    console.log(`[Notify/Refresh] Saved ${upserted} rows, marked ${marked} gone${held.length ? `, held ${held.join(', ')}` : ''}${errors ? ', save failed' : ''}`);
 
-    return { refreshed: true, rowCount: upserted, warning: parseWarning };
+    // A failed save or a held day alerts (through the caller's refresh alert): never silent
+    const saveWarning = errors > 0
+      ? 'Schedule fetched but saving it failed: the roster uses the last saved data'
+      : held.length > 0
+        ? `Schedule fetched, but ${held.join(', ')} would lose more than half its visits: not marked (check the schedule page)`
+        : null;
+    const notJudged = redirected || skipped > 0
+      ? `Schedule fetched but no day judged (${redirected ? 'the page was redirected' : `${skipped} visit(s) unreadable`}): removed visits stay on the roster until the next good read`
+      : null;
+
+    return { refreshed: errors === 0, rowCount: upserted, warning: parseWarning ?? saveWarning ?? notJudged };
 
   } catch (err) {
     console.warn(`[Notify/Refresh] Unexpected error: ${err.message} — continuing with stale DB data`);

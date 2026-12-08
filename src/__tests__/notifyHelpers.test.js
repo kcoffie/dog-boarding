@@ -35,14 +35,16 @@ vi.mock('../lib/scraper/auth.js', async (importOriginal) => ({
   authenticatedFetch: vi.fn(),
 }));
 
-vi.mock('../lib/scraper/daytimeSchedule.js', () => ({
-  parseDaytimeSchedulePage: vi.fn(),
-  upsertDaytimeAppointments: vi.fn(),
+// The parse and the database save are faked; which days a page judges and the redirect rule are real
+vi.mock('../lib/scraper/daytimeSchedule.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  parseDaytimeSchedulePageDetailed: vi.fn(),
+  saveDaytimePage: vi.fn(),
 }));
 
 import { getSiteSession, clearSiteSession, SiteAccessError } from '../lib/scraper/siteAccess.js';
 import { setSession, authenticatedFetch } from '../lib/scraper/auth.js';
-import { parseDaytimeSchedulePage, upsertDaytimeAppointments } from '../lib/scraper/daytimeSchedule.js';
+import { parseDaytimeSchedulePageDetailed, saveDaytimePage } from '../lib/scraper/daytimeSchedule.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -54,9 +56,13 @@ const TEST_DATE = new Date(2026, 2, 20); // March 20 2026 (local)
 const SMALL_HTML = '<html>tiny</html>';
 const LARGE_HTML = 'x'.repeat(11000); // > 10000 bytes → access-denied heuristic
 
-function makeHtmlResponse(body, status = 200) {
-  return { ok: status >= 200 && status < 300, status, text: () => Promise.resolve(body) };
+function makeHtmlResponse(body, status = 200, extra = {}) {
+  return { ok: status >= 200 && status < 300, status, text: () => Promise.resolve(body), ...extra };
 }
+
+// The page for Fri 3-20 shows Sun 3-15 to Sat 3-21
+const DC_ON_20TH = { external_id: 'A1', appointment_date: '2026-03-20', service_category: 'DC' };
+const PG_ON_21ST = { external_id: 'B1', appointment_date: '2026-03-21', service_category: 'PG' };
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -68,8 +74,8 @@ beforeEach(() => {
   getSiteSession.mockResolvedValue('session-cookies');
   setSession.mockReturnValue(undefined);
   authenticatedFetch.mockResolvedValue(makeHtmlResponse('<valid html>'));
-  parseDaytimeSchedulePage.mockReturnValue([{ id: 'appt1' }, { id: 'appt2' }]);
-  upsertDaytimeAppointments.mockResolvedValue({ upserted: 2, errors: 0 });
+  parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [DC_ON_20TH, PG_ON_21ST], skipped: 0 });
+  saveDaytimePage.mockResolvedValue({ upserted: 2, marked: 0, held: [], errors: 0 });
 });
 
 // ---------------------------------------------------------------------------
@@ -125,7 +131,7 @@ describe('exit path 2: SESSION_EXPIRED', () => {
     expect(result.rowCount).toBe(0);
     expect(result.warning).toMatch(/Session expired/);
     expect(clearSiteSession).toHaveBeenCalledWith(MOCK_SUPABASE);
-    expect(parseDaytimeSchedulePage).not.toHaveBeenCalled();
+    expect(parseDaytimeSchedulePageDetailed).not.toHaveBeenCalled();
   });
 
   it('returns { refreshed: false } even if clearSiteSession also fails', async () => {
@@ -184,8 +190,8 @@ describe('exit path 3: authenticatedFetch throws (other)', () => {
 describe('exit path 4: 0 rows + large HTML', () => {
   it('returns { refreshed: true, rowCount: 0 } with access-denied warning', async () => {
     authenticatedFetch.mockResolvedValue(makeHtmlResponse(LARGE_HTML));
-    parseDaytimeSchedulePage.mockReturnValue([]);
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 0, errors: 0 });
+    parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [], skipped: 0 });
+    saveDaytimePage.mockResolvedValue({ upserted: 0, marked: 0, held: [], errors: 0 });
 
     const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
 
@@ -203,8 +209,8 @@ describe('exit path 4: 0 rows + large HTML', () => {
 describe('exit path 5: 0 rows + small HTML', () => {
   it('returns { refreshed: true, rowCount: 0 } with small/empty warning', async () => {
     authenticatedFetch.mockResolvedValue(makeHtmlResponse(SMALL_HTML));
-    parseDaytimeSchedulePage.mockReturnValue([]);
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 0, errors: 0 });
+    parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [], skipped: 0 });
+    saveDaytimePage.mockResolvedValue({ upserted: 0, marked: 0, held: [], errors: 0 });
 
     const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
 
@@ -219,8 +225,8 @@ describe('exit path 5: 0 rows + small HTML', () => {
 // ---------------------------------------------------------------------------
 
 describe('exit path 6: normal success', () => {
-  it('returns { refreshed: true, rowCount: N, warning: null } on clean upsert', async () => {
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 5, errors: 0 });
+  it('returns { refreshed: true, rowCount: N, warning: null } on a clean save', async () => {
+    saveDaytimePage.mockResolvedValue({ upserted: 5, marked: 1, held: [], errors: 0 });
 
     const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
 
@@ -228,17 +234,51 @@ describe('exit path 6: normal success', () => {
     expect(result.rowCount).toBe(5);
     expect(result.warning).toBeNull();
   });
+});
 
-  it('still returns { refreshed: true } when upsert has partial errors', async () => {
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 3, errors: 2 });
+// ---------------------------------------------------------------------------
+// #387 (REQ-613): the page is saved with the days it may judge
+// ---------------------------------------------------------------------------
 
-    const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
-
-    expect(result.refreshed).toBe(true);
-    expect(result.rowCount).toBe(3);
-    expect(result.warning).toBeNull();
+describe('REQ-613: the refresh saves the page with the days it judges', () => {
+  it('judges the days of the page\'s week with a DC/PG visit, with the fetch time', async () => {
+    const before = Date.now();
+    await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
+    const [db, page] = saveDaytimePage.mock.calls[0];
+    expect(db).toBe(MOCK_SUPABASE);
+    expect(page.rows).toEqual([DC_ON_20TH, PG_ON_21ST]);
+    expect(page.judged).toEqual(['2026-03-20', '2026-03-21']);
+    expect(Date.parse(page.fetchedAt)).toBeGreaterThanOrEqual(before - 1);
+    expect(Date.parse(page.fetchedAt)).toBeLessThanOrEqual(Date.now());
   });
 
+  it('a page redirected to another week judges no day, and says so', async () => {
+    authenticatedFetch.mockResolvedValue(makeHtmlResponse('<valid html>', 200, { redirected: true, url: 'https://site.example/schedule/days-7/2026/3/27' }));
+    const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
+    expect(saveDaytimePage.mock.calls[0][1].judged).toEqual([]);
+    expect(result.warning).toBe('Schedule fetched but no day judged (the page was redirected): removed visits stay on the roster until the next good read');
+  });
+
+  it('a page with a visit the parser couldn\'t read judges no day, and says so', async () => {
+    parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [DC_ON_20TH], skipped: 1 });
+    const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
+    expect(saveDaytimePage.mock.calls[0][1].judged).toEqual([]);
+    expect(result.warning).toBe('Schedule fetched but no day judged (1 visit(s) unreadable): removed visits stay on the roster until the next good read');
+  });
+
+  it('a held day is a warning naming the day', async () => {
+    saveDaytimePage.mockResolvedValue({ upserted: 2, marked: 0, held: ['2026-03-20'], errors: 0 });
+    const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
+    expect(result.refreshed).toBe(true);
+    expect(result.warning).toBe('Schedule fetched, but 2026-03-20 would lose more than half its visits: not marked (check the schedule page)');
+  });
+
+  it('a failed save is not a refresh, and is a warning', async () => {
+    saveDaytimePage.mockResolvedValue({ upserted: 0, marked: 0, held: [], errors: 1 });
+    const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
+    expect(result.refreshed).toBe(false);
+    expect(result.warning).toBe('Schedule fetched but saving it failed: the roster uses the last saved data');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -246,8 +286,8 @@ describe('exit path 6: normal success', () => {
 // ---------------------------------------------------------------------------
 
 describe('exit path 7: unexpected outer error', () => {
-  it('returns { refreshed: false } with unexpected error warning when parseDaytimeSchedulePage throws', async () => {
-    parseDaytimeSchedulePage.mockImplementation(() => {
+  it('returns { refreshed: false } with unexpected error warning when the parse throws', async () => {
+    parseDaytimeSchedulePageDetailed.mockImplementation(() => {
       throw new Error('parse crash');
     });
     authenticatedFetch.mockResolvedValue(makeHtmlResponse('<valid html>'));
@@ -261,7 +301,7 @@ describe('exit path 7: unexpected outer error', () => {
   });
 
   it('never throws — always returns an object', async () => {
-    upsertDaytimeAppointments.mockRejectedValue(new Error('DB exploded'));
+    saveDaytimePage.mockRejectedValue(new Error('DB exploded'));
 
     await expect(refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE)).resolves.toMatchObject({
       refreshed: expect.any(Boolean),

@@ -50,7 +50,7 @@ import { SCRAPER_CONFIG } from './config.js';
 import { applyDetailFilters } from './appointmentFilter.js';
 import { readSettingsRow } from './syncSettingsRow.js';
 import { enqueue, requeueForRestore, dequeueOne, markDone, markFailed, resetStuck as resetStuckItems, getQueueDepth } from './syncQueue.js';
-import { parseDaytimeSchedulePage, upsertDaytimeAppointments } from './daytimeSchedule.js';
+import { parseDaytimeSchedulePageDetailed, judgedDates, wasRedirected, saveDaytimePage } from './daytimeSchedule.js';
 import { fetchAppointmentDetails, nameFromTitle } from './extraction.js';
 import { mapAndSaveAppointment } from './mapping.js';
 import { fetchAndStoreBoardingForm, formJobPetMatches } from './forms.js';
@@ -100,22 +100,26 @@ export function advanceCursor(cursor) {
 }
 
 /**
- * Fetch one schedule page and return its raw HTML.
+ * Fetch one schedule page: its HTML, whether the fetch was redirected (#387: a redirected page judges
+ * no daytime row) and when it was fetched (the daytime save compares reads by this time).
  * Throws with message 'SESSION_EXPIRED' if the site serves a login page.
  *
  * @param {Date} date
- * @returns {Promise<string>}
+ * @returns {Promise<{ html: string, redirected: boolean, fetchedAt: string }>}
  */
 async function fetchScheduleHtml(date) {
   const url = buildWeekUrl(date);
   console.log(`[SyncRunner:Schedule] Fetching ${date.toDateString()} — url: ${url}`); // real-moment: the cursor is a local calendar date, not a booking time
+  const fetchedAt = new Date().toISOString();
   const response = await authenticatedFetch(url);
   if (!response.ok) throw new Error(`Schedule fetch failed: ${response.status}`);
   const html = await response.text();
   if (html.includes('login') && html.includes('password')) {
     throw new Error('SESSION_EXPIRED');
   }
-  return html;
+  const redirected = wasRedirected(response, url, date);
+  if (redirected) console.warn(`[SyncRunner:Schedule] ⚠️ ${url} was redirected to ${response.url || 'another page'}: its daytime rows judge nothing`);
+  return { html, redirected, fetchedAt };
 }
 
 /**
@@ -257,6 +261,9 @@ async function saveCursorDate(supabase, date) {
  *   queued: number,
  *   daytimeUpserted: number,
  *   daytimeErrors: number,
+ *   daytimeGone: number,
+ *   daytimeHeld: string[],
+ *   daytimeUnjudged: number,
  *   cursorAdvancedTo: string,
  *   queueDepth: number,
  *   error?: string,
@@ -286,7 +293,7 @@ export async function runScheduleSync(supabase, { reconcile = false, now = new D
   const today = new Date();
   console.log(`[SyncRunner:Schedule] 📅 Cursor: ${cursorDate.toDateString()}`); // real-moment: the cursor is a local calendar date, not a booking time
 
-  const stats = { pagesScanned: 0, found: 0, skipped: 0, queued: 0, requeuedEdited: 0, urlChangesIgnored: 0, daytimeUpserted: 0, daytimeErrors: 0 };
+  const stats = { pagesScanned: 0, found: 0, skipped: 0, queued: 0, requeuedEdited: 0, urlChangesIgnored: 0, daytimeUpserted: 0, daytimeErrors: 0, daytimeGone: 0, daytimeHeld: [], daytimeUnjudged: 0 };
   const failedEnqueueIds = [];
 
   const datesToFetch = [today];
@@ -301,12 +308,15 @@ export async function runScheduleSync(supabase, { reconcile = false, now = new D
   const seenIds = new Set();
   const appointments = [];
   const allDaytimeAppts = [];
+  const daytimePages = [];
   const pageCounts = [];
 
   for (const date of datesToFetch) {
     let html;
+    let redirected;
+    let fetchedAt;
     try {
-      html = await fetchScheduleHtml(date);
+      ({ html, redirected, fetchedAt } = await fetchScheduleHtml(date));
     } catch (err) {
       if (err.message === 'SESSION_EXPIRED') {
         console.log('[SyncRunner:Schedule] 🔒 SESSION_EXPIRED detected — clearing cached session');
@@ -327,9 +337,12 @@ export async function runScheduleSync(supabase, { reconcile = false, now = new D
       appointments.push(appt);
     }
 
-    const daytimeAppts = parseDaytimeSchedulePage(html);
-    console.log(`[SyncRunner:Schedule] 🏃 ${daytimeAppts.length} daytime events on ${date.toDateString()}`); // real-moment: the cursor is a local calendar date, not a booking time
+    const { rows: daytimeAppts, skipped: daytimeSkipped } = parseDaytimeSchedulePageDetailed(html);
+    const judged = judgedDates({ rows: daytimeAppts, skipped: daytimeSkipped, redirected, pageDate: date });
+    console.log(`[SyncRunner:Schedule] 🏃 ${daytimeAppts.length} daytime events on ${date.toDateString()}; judges ${judged.join(', ') || 'no date'}`); // real-moment: the cursor is a local calendar date, not a booking time
     allDaytimeAppts.push(...daytimeAppts);
+    daytimePages.push({ rows: daytimeAppts, judged, fetchedAt });
+    if (redirected || daytimeSkipped > 0) stats.daytimeUnjudged++;
   }
 
   stats.found = appointments.length;
@@ -369,10 +382,15 @@ export async function runScheduleSync(supabase, { reconcile = false, now = new D
 
   console.log(`[SyncRunner:Schedule] 🐕 ${stats.found} found, ${stats.skipped} skipped, ${stats.queued} queued (${stats.requeuedEdited} re-queued as edited, ${stats.urlChangesIgnored} URL changes ignored on skipped items)`);
 
-  const daytimeResult = await upsertDaytimeAppointments(supabase, allDaytimeAppts);
-  stats.daytimeUpserted = daytimeResult.upserted;
-  stats.daytimeErrors = daytimeResult.errors;
-  console.log(`[SyncRunner:Schedule] 📊 Daytime upserted: ${daytimeResult.upserted}, errors: ${daytimeResult.errors}`);
+  // One save per page (#387): each page's visits, and the judged days' visits it no longer shows marked gone
+  for (const page of daytimePages) {
+    const saved = await saveDaytimePage(supabase, page);
+    stats.daytimeUpserted += saved.upserted;
+    stats.daytimeGone += saved.marked;
+    stats.daytimeErrors += saved.errors;
+    stats.daytimeHeld.push(...saved.held);
+  }
+  console.log(`[SyncRunner:Schedule] 📊 Daytime saved: ${stats.daytimeUpserted}, marked gone: ${stats.daytimeGone}, held: ${stats.daytimeHeld.join(', ') || 'none'}, errors: ${stats.daytimeErrors}`);
 
   // Only the nightly cron reconciles; the Integration Check's scans stay check-only (#316)
   let reconcileResult;
@@ -424,6 +442,9 @@ export async function runScheduleSync(supabase, { reconcile = false, now = new D
     urlChangesIgnored: stats.urlChangesIgnored,
     daytimeUpserted: stats.daytimeUpserted,
     daytimeErrors: stats.daytimeErrors,
+    daytimeGone: stats.daytimeGone,
+    daytimeHeld: stats.daytimeHeld,
+    daytimeUnjudged: stats.daytimeUnjudged,
     cursorAdvancedTo: toLocalIsoDate(nextCursor),
     queueDepth,
     ...(reconcileResult ? { reconcile: reconcileResult } : {}),

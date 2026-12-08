@@ -61,7 +61,7 @@ Two queries run in parallel:
 
 The lower bound is **7 days ago** so boardings that departed earlier this week (but are still visible on the AGYD schedule page, which shows ~2 weeks) are included. Using `now()` or midnight today creates false positives for past-departed boardings that are still on the page.
 
-**Daytime** — `daytime_appointments` where `appointment_date = today` (UTC). Returns `{external_id, service_category, title}`.
+**Daytime** — current DC/PG rows in `daytime_appointments`: `appointment_date` = San Francisco's today (not the runner's UTC date, which is the next day at the 00:00 UTC run), `service_category` in DC/PG, `gone_at` null (#387). Returns `{external_id, service_category, title, pet_names}`.
 
 ### Step 4 — Compare (3 checks)
 
@@ -71,6 +71,7 @@ The lower bound is **7 days ago** so boardings that departed earlier this week (
 
 **Daytime (1 check — smoke test):**
 3. **Daytime missing from DB** — DOM events in today's column (filtered by `dayTs`) not found in DB by `external_id` → `"Daytime missing from DB: Buddy — D/C FT (C63QgY4U)"`. Same `petName — title (id)` format as boarding.
+4. **Daytime in DB but not on the schedule** (#387) — a current DC/PG row for today whose ID today's column doesn't show → `"In the database but not on the schedule: Max — D/C FT (C63QgY4U)"`. The nightly scan and the roster refresh mark such rows `gone_at` once a page judges that day, so this means a page wasn't judged (redirected, a visit the parser couldn't read, or the day was held): check `cron_health` `schedule` for `daytimeHeld` / `daytimeUnjudged`. When today's column is empty but the DB has rows, it is one issue instead. DOM visits are keyed by ID and day, since a recurring visit keeps its ID.
 
 ### Step 5 — report + exit
 Sends to Kate through `sendAlert` (Telegram, REQ-652). If a report was needed and wasn't delivered, the run exits 1 (red, so GitHub emails Kate). Two-section text:

@@ -60,7 +60,7 @@ beforeEach(() => {
   readSiteAccess.mockResolvedValue({ session_cookies: null, session_expires_at: null, blocked_at: null, blocked_reason: null });
   storeSiteSession.mockResolvedValue(STAMP);
   tripBreaker.mockResolvedValue(true);
-  runScheduleSync.mockResolvedValue({ action: 'scanned', pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9 });
+  runScheduleSync.mockResolvedValue({ action: 'scanned', pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9, daytimeUpserted: 140, daytimeGone: 3, daytimeHeld: [], daytimeErrors: 0, daytimeUnjudged: 0 });
   runDetailSync.mockResolvedValue({ action: 'created', externalId: 'EXT1', queueDepth: 4 });
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(NOW));
@@ -273,11 +273,13 @@ describe('REQ-109: cron-schedule', () => {
     runScheduleSync.mockResolvedValue({
       action: 'enqueue_failed', failedEnqueues: 2, failedEnqueueIds: ['A', 'B'],
       pagesScanned: 3, found: 12, skipped: 7, queued: 3, requeuedEdited: 0, urlChangesIgnored: 1, cursorAdvancedTo: '2026-11-02', queueDepth: 9,
+      daytimeUpserted: 140, daytimeGone: 3, daytimeHeld: [], daytimeErrors: 0, daytimeUnjudged: 0,
     });
     await call(cronSchedule);
     expect(writes('schedule').at(-1)).toStrictEqual(['failure', {
       action: 'enqueue_failed', failedEnqueues: 2, failedEnqueueIds: ['A', 'B'],
       pagesScanned: 3, found: 12, skipped: 7, queued: 3, requeuedEdited: 0, urlChangesIgnored: 1, cursorAdvancedTo: '2026-11-02', queueDepth: 9,
+      daytimeUpserted: 140, daytimeGone: 3, daytimeHeld: [], daytimeErrors: 0, daytimeUnjudged: 0,
     }, '2 enqueue(s) failed']);
   });
 
@@ -286,12 +288,23 @@ describe('REQ-109: cron-schedule', () => {
     expect(res.code).toBe(200);
     expect(writes('schedule').at(-1)).toStrictEqual(['success', {
       pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9,
+      daytimeUpserted: 140, daytimeGone: 3, daytimeHeld: [], daytimeErrors: 0, daytimeUnjudged: 0,
     }, null]);
+  });
+
+  /** @requirements REQ-613 */
+  it('a held day, a failed daytime save or a page that judged no day makes the scan a failure, naming each (#387)', async () => {
+    runScheduleSync.mockResolvedValue({ action: 'scanned', pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9,
+      daytimeUpserted: 90, daytimeGone: 0, daytimeHeld: ['2026-11-03', '2026-11-04'], daytimeErrors: 1, daytimeUnjudged: 2 });
+    await call(cronSchedule);
+    const [status, , message] = writes('schedule').at(-1);
+    expect(status).toBe('failure');
+    expect(message).toBe('1 daytime page save(s) failed; daytime visits not marked on 2026-11-03, 2026-11-04: more than half would go (check the schedule page); 2 schedule page(s) judged no day (redirected, or visits the parser couldn\'t read)');
   });
 
   // Removed bookings (#316, REQ-108)
   const REC = { mode: 'live', candidates: 2, present: ['BKLIVE01'], gone: [{ external_id: 'BKGONE01' }], archived: 1, restores: [], skipped: null, errors: 0, alertDelivered: true };
-  const STATS = { pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9 };
+  const STATS = { pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9, daytimeUpserted: 140, daytimeGone: 3, daytimeHeld: [], daytimeErrors: 0, daytimeUnjudged: 0 };
 
   it('only this nightly run asks the scan to reconcile removed bookings', async () => {
     await call(cronSchedule);
@@ -350,7 +363,7 @@ describe('REQ-109: cron-schedule', () => {
 
   it('returns the scan result to the caller', async () => {
     const res = await call(cronSchedule);
-    expect(res.body).toStrictEqual({ ok: true, action: 'scanned', pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9 });
+    expect(res.body).toStrictEqual({ ok: true, action: 'scanned', pagesScanned: 3, found: 12, skipped: 7, queued: 5, requeuedEdited: 2, urlChangesIgnored: 4, cursorAdvancedTo: '2026-11-02', queueDepth: 9, daytimeUpserted: 140, daytimeGone: 3, daytimeHeld: [], daytimeErrors: 0, daytimeUnjudged: 0 });
   });
 
   it('a failed session is recorded as a failure with its reason, without failing the HTTP call', async () => {
