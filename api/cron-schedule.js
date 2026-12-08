@@ -78,7 +78,7 @@ export default async function handler(req, res) {
       failed ? `${result.failedEnqueues} enqueue(s) failed` : null,
       alertLost ? 'the removed-bookings alert was not delivered' : null,
       result.daytimeErrors > 0 ? `${result.daytimeErrors} daytime page save(s) failed` : null,
-      result.daytimeHeld?.length > 0 ? `daytime visits not marked on ${result.daytimeHeld.join(', ')}: more than half would go (check the schedule page)` : null,
+      result.daytimeHeld?.length > 0 ? `daytime visits not marked on ${result.daytimeHeld.join(', ')}: 2 or more would go, more than half (check the schedule page)` : null,
       result.daytimeUnjudged > 0 ? `${result.daytimeUnjudged} schedule page(s) judged no day (redirected, or visits the parser couldn't read)` : null,
     ].filter(Boolean);
     await writeCronHealth(supabase, 'schedule', errors.length > 0 ? 'failure' : 'success', {

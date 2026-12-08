@@ -299,7 +299,7 @@ describe('REQ-109: cron-schedule', () => {
     await call(cronSchedule);
     const [status, , message] = writes('schedule').at(-1);
     expect(status).toBe('failure');
-    expect(message).toBe('1 daytime page save(s) failed; daytime visits not marked on 2026-11-03, 2026-11-04: more than half would go (check the schedule page); 2 schedule page(s) judged no day (redirected, or visits the parser couldn\'t read)');
+    expect(message).toBe('1 daytime page save(s) failed; daytime visits not marked on 2026-11-03, 2026-11-04: 2 or more would go, more than half (check the schedule page); 2 schedule page(s) judged no day (redirected, or visits the parser couldn\'t read)');
   });
 
   // Removed bookings (#316, REQ-108)

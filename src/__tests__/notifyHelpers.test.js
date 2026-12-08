@@ -272,7 +272,7 @@ describe('REQ-613: the refresh saves the page with the days it judges', () => {
     saveDaytimePage.mockResolvedValue({ upserted: 2, marked: 0, held: ['2026-03-19', '2026-03-20'], errors: 0 });
     const result = await refreshDaytimeSchedule(MOCK_SUPABASE, TEST_DATE);
     expect(result.refreshed).toBe(true);
-    expect(result.warning).toBe('Schedule fetched, but 2026-03-19, 2026-03-20 would lose more than half its visits: not marked (check the schedule page)');
+    expect(result.warning).toBe('Schedule fetched, but 2026-03-19, 2026-03-20 would lose 2 or more visits, more than half of them: not marked (check the schedule page)');
   });
 
   it('a failed save is reported even when the page parsed no visits', async () => {

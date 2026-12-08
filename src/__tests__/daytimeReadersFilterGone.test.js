@@ -10,7 +10,7 @@ import path from 'path';
 
 const ROOT = process.cwd();
 const CODE_DIRS = ['src', 'api', 'scripts'];
-// SQL written before #387 that reads the table once (a backfill and its check) or the migration itself
+// SQL written before #387 that reads the table once (a backfill and its check), and #387's own migrations and checks
 const SQL_BEFORE_387 = new Set([
   'supabase/migrations/018_add_daytime_tables.sql',
   'supabase/migrations/019_add_daytime_updated_at.sql',
@@ -18,6 +18,8 @@ const SQL_BEFORE_387 = new Set([
   'supabase/checks/033_booking_status_check.sql',
   'supabase/migrations/035_daytime_gone.sql',
   'supabase/checks/035_daytime_gone_check.sql',
+  // Exercises the function on synthetic rows; it reads no visit for a roster
+  'supabase/checks/036_daytime_stop_check.sql',
 ]);
 
 function files(dir, re) {

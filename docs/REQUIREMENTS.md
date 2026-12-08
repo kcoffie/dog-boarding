@@ -1410,11 +1410,11 @@ A daytime (DC/PG) visit stays current only while the booking site's schedule sho
 - On a judged date, a DC/PG row the page didn't show is marked gone (`gone_at`); Boarding rows are never marked
 - A check-in leftover (old ID, same series) is marked like any removed visit; the new ID is current
 - A row a newer read wrote or marked is never changed by an older read finishing later
-- A date where more than half of its current series would go is held (nothing marked) and reported
+- A date where at least 2 of its current series would go, and that is more than half, is held (nothing marked) and reported (migration 036: a quiet day whose one visit is replaced is marked)
 - The roster and the Integration Check read only current rows (`gone_at is null`)
 - Booking-site requests: none added
 
-**Tests:** `src/__tests__/daytimeGoneMigration.test.js`, `src/__tests__/scraper/daytimeGone.test.js`, `src/__tests__/daytimeReadersFilterGone.test.js`, `src/__tests__/scraper/syncRunner.test.js`, `src/__tests__/notifyHelpers.test.js`, `src/__tests__/syncCronHandlers.test.js`, `src/__tests__/pictureOfDay.test.js`, `src/__tests__/integrationCheckDaytime.test.js`; on production, `supabase/checks/035_daytime_gone_check.sql`
+**Tests:** `src/__tests__/daytimeGoneMigration.test.js`, `src/__tests__/scraper/daytimeGone.test.js`, `src/__tests__/daytimeReadersFilterGone.test.js`, `src/__tests__/scraper/syncRunner.test.js`, `src/__tests__/notifyHelpers.test.js`, `src/__tests__/syncCronHandlers.test.js`, `src/__tests__/pictureOfDay.test.js`, `src/__tests__/integrationCheckDaytime.test.js`; on production, `supabase/checks/035_daytime_gone_check.sql` and `supabase/checks/036_daytime_stop_check.sql`
 
 ---
 

@@ -121,7 +121,7 @@ export async function refreshDaytimeSchedule(supabase, date) {
     // A failed save or a held day alerts (through the caller's refresh alert): never silent
     const saveFailed = errors > 0 ? 'Schedule fetched but saving it failed: the roster uses the last saved data' : null;
     const heldWarning = held.length > 0
-      ? `Schedule fetched, but ${held.join(', ')} would lose more than half its visits: not marked (check the schedule page)`
+      ? `Schedule fetched, but ${held.join(', ')} would lose 2 or more visits, more than half of them: not marked (check the schedule page)`
       : null;
     const notJudged = redirected || skipped > 0
       ? `Schedule fetched but no day judged (${redirected ? 'the page was redirected' : `${skipped} visit(s) unreadable`}): removed visits stay on the roster until the next good read`

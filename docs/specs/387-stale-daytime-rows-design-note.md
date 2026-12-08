@@ -42,7 +42,7 @@ Roster: yes (triage rule: high, due Tue 12-22). Pay: no (daytime credit comes fr
 
 **What counts as seen.** Every `(external_id, appointment_date)` the page parsed, whatever its category. Only DC and PG rows are ever marked (what the roster and the IC read).
 
-**The sanity stop (finding 2), in series, not IDs.** For a judged date, count the date's current series (before this page) whose series is not on this page. Check-in leftovers don't count: their series is still there. If more than half of the date's current series would go, that date is not marked and the run reports why. Day one by series: 12-07 13 of 53, 12-08 15 of 60 (both 25%): passes. No DC/PG row has a null `series_id`.
+**The sanity stop (finding 2), in series, not IDs.** For a judged date, count the date's current series (before this page) whose series is not on this page. Check-in leftovers don't count: their series is still there. If more than half of the date's current series would go, that date is not marked and the run reports why. **Amended 12-08 (Kate, after review):** and at least 2 would go (migration 036); under the first rule a day with one visit was held on every read once that visit was replaced. Day one by series: 12-07 13 of 53, 12-08 15 of 60 (both 25%): passes. No DC/PG row has a null `series_id`.
 
 **One step in Postgres (finding 3).** The upsert and the mark run in one database function (`sync_daytime_page`, called by RPC) that takes the page's rows, its judged dates and its `fetched_at` (when the HTML was fetched):
 - each row it writes gets `seen_at = fetched_at` and `gone_at = null`, unless the row already has a `seen_at` newer than `fetched_at` (a later read already wrote it): then the row is left as it is;

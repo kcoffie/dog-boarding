@@ -38,7 +38,7 @@ describe.skipIf(!existsSync(MIGRATION))('migration 035: a visit the site no long
     expect(sql).toContain("update daytime_appointments t set gone_at = p_fetched_at where t.appointment_date = any (v_mark) and t.service_category in ('dc', 'pg') and t.gone_at is null and t.seen_at < p_fetched_at and not exists");
   });
 
-  it('a date is held when more than half of its current series are not on the page', () => {
+  it('035: a date is held when more than half of its current series are not on the page (036 adds a minimum of 2)', () => {
     expect(sql).toContain('if v_leaving * 2 > v_current then v_held := v_held || d;');
     expect(sql).toContain('where i.appointment_date = d and coalesce(i.series_id,');
   });
@@ -46,5 +46,29 @@ describe.skipIf(!existsSync(MIGRATION))('migration 035: a visit the site no long
   it('only the service role may run it', () => {
     expect(sql).toContain('revoke all on function sync_daytime_page(jsonb, date[], timestamptz) from public, anon, authenticated;');
     expect(sql).toContain('grant execute on function sync_daytime_page(jsonb, date[], timestamptz) to service_role;');
+  });
+});
+
+const MIGRATION_036 = resolve(process.cwd(), 'supabase/migrations/036_daytime_stop_minimum.sql');
+
+describe.skipIf(!existsSync(MIGRATION_036))('migration 036: the series stop needs at least 2 visits going (#387)', () => {
+  const sql = existsSync(MIGRATION_036) ? code(MIGRATION_036) : '';
+  const sql035 = existsSync(MIGRATION) ? code(MIGRATION) : '';
+
+  it('a date is held only when at least 2 of its current series would go and that is more than half', () => {
+    expect(sql).toContain('if v_leaving >= 2 and v_leaving * 2 > v_current then v_held := v_held || d;');
+  });
+
+  it("replaces 035's function and nothing else: the same body but for the stop", () => {
+    const body = (s) => s.slice(s.indexOf('function sync_daytime_page'), s.indexOf('commit;'));
+    expect(body(sql).replace('v_leaving >= 2 and ', '')).toBe(body(sql035));
+    expect(sql).toContain('create or replace function sync_daytime_page(');
+  });
+
+  it('runs in one transaction, keeps the function service-role only, then reloads the API schema', () => {
+    expect(sql.trim().startsWith('begin;')).toBe(true);
+    expect(sql).toContain('revoke all on function sync_daytime_page(jsonb, date[], timestamptz) from public, anon, authenticated;');
+    expect(sql).toContain('grant execute on function sync_daytime_page(jsonb, date[], timestamptz) to service_role;');
+    expect(sql.indexOf('commit;')).toBeLessThan(sql.indexOf("notify pgrst, 'reload schema';"));
   });
 });
