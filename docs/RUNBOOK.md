@@ -168,6 +168,16 @@ One message per run, one line per booking (its ID and title), each sent once unt
 
 - **Known gap (accepted):** each item is marked as reported before the alert is sent. If a run is killed in the seconds between (a Vercel timeout), that one alert is lost; the item's `meta.detail_redirect` in `sync_queue` still records it.
 
+### Deploying #387 (migration 035, once)
+1. Before merging the #387 PR, Kate runs `supabase/migrations/035_daytime_gone.sql` in the Supabase SQL editor, then `supabase/checks/035_daytime_gone_check.sql` (must end in `check 035: ALL PASS (rolled back)`); then migration 036 (`036_daytime_stop_minimum.sql`) and `supabase/checks/036_daytime_stop_check.sql` (`check 036: ALL PASS`). On `SOME FAILED`, don't merge.
+2. Order matters: the roster's read filters `gone_at`, so code deployed before the migration fails the roster.
+3. After the first nightly scan, `SELECT status, error_msg, result->'daytimeGone', result->'daytimeHeld', result->'daytimeUnjudged' FROM cron_health WHERE cron_name = 'schedule';`
+
+### Daytime visits held or not judged (#387)
+- **"daytime visits not marked on <date>: 2 or more would go, more than half":** the page didn't show 2 or more of that day's current visits, and that was more than half of them (migration 036). Look at the schedule page for that day. If the site really dropped them, the next read marks nothing either, so mark them by SQL after checking each ID on the site; if the page was wrong, nothing to do.
+- **"N schedule page(s) judged no day":** a page was redirected or had a visit the parser couldn't read (the Vercel log names the link). Nothing was marked, so removed visits stay on the roster until a good read. If it repeats every night, the page layout changed: check the HTML before changing the parser.
+- **"N daytime page save(s) failed":** `sync_daytime_page` errored; the Vercel log has the message. The roster uses the last saved data.
+
 ### "Ops watch sent an alert" (WhatsApp "Q Boarding ops watch", or a GitHub email from "Ops alert")
 
 `/api/ops-watch` runs on Vercel once a day, some time between 17:00 and 17:59 UTC (Hobby cron precision) and checks outcomes, not just whether jobs ran. Every line of the alert is one finding:

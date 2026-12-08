@@ -70,6 +70,11 @@ function buildSupaMock({ todayRows = [], yestRows = [], workerRows = [], boarder
       gte: () => chain,
       not: () => chain,
       in: () => chain,
+      // As Postgres does: is('gone_at', null) keeps the rows still on the schedule (#387)
+      is: (col, val) => {
+        if (col === 'gone_at' && val === null) chain._rows = chain._rows.filter((r) => !r.gone_at);
+        return chain;
+      },
       order: () => chain,
       maybeSingle: async () => ({ data: null, error: null }),
       then: undefined,
@@ -277,6 +282,17 @@ describe('getPictureOfDay diff logic', () => {
     expect(worker.dogs[0].isRemoved).toBe(false);
     expect(worker.addedCount).toBe(0);
     expect(worker.removedCount).toBe(0);
+  });
+
+  /** @requirements REQ-613 */
+  it('a visit the schedule no longer shows is not on the roster (#387, REQ-613)', async () => {
+    const current = appt({ series_id: 'CUR001', pet_names: ['Milo'] });
+    const gone = appt({ external_id: 'GONE01', series_id: 'GON001', pet_names: ['Tasha'], gone_at: '2026-03-05T16:00:00Z' });
+    const supa = buildSupaMock({ todayRows: [current, gone], yestRows: [current], workerRows: [] });
+
+    const result = await getPictureOfDay(supa, parseDateParam(DATE));
+
+    expect(result.workers[0].dogs.map((d) => d.pet_names)).toEqual([['Milo']]);
   });
 
   it('sorts dogs: added → removed → unchanged', async () => {

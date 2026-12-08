@@ -44,6 +44,7 @@ import { runScheduleSync, drainDetailQueue, DRAIN_STOP_ACTIONS } from '../src/li
 import { resetStuck } from '../src/lib/scraper/syncQueue.js';
 import { getSiteSession, tripBreaker, throttleReason } from '../src/lib/scraper/siteAccess.js';
 import { SCRAPER_CONFIG } from '../src/lib/scraper/config.js';
+import { siteNow } from '../src/utils/siteClock.js';
 
 const BASE_URL = 'https://agirlandyourdog.com';
 const WINDOW_DAYS = 7;
@@ -258,9 +259,11 @@ async function scrapeWithPlaywright(cookieString) {
         const catId = parseInt(catMatch[1], 10);
         if (!daytimeCatIds.includes(catId)) return;
         const id = a.dataset.id;
-        if (!id || seenDaytime.has(id)) return;
-        seenDaytime.add(id);
         const dayTs = parseInt(a.dataset.ts || '0', 10);
+        // A recurring visit keeps its ID across days: one entry per ID and day (#387)
+        const key = `${id}|${dayTs}`;
+        if (!id || seenDaytime.has(key)) return;
+        seenDaytime.add(key);
         const title = a.querySelector('.day-event-title')?.textContent?.trim() ?? '';
         const petName = a.querySelector('.event-pet')?.textContent?.trim() ?? '';
         daytimeAppointments.push({ id, catId, dayTs, title, petName });
@@ -319,15 +322,24 @@ async function queryDbBoardings(supabase) {
   return boardings;
 }
 
-async function queryDbDaytimeAppointments(supabase) {
-  const today = new Date();
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  console.log('[IntegCheck] Querying DB for daytime appointments on %s...', todayStr);
+/**
+ * San Francisco's date, YYYY-MM-DD (#387): the runner's own date is UTC, so its 00:00 UTC run would
+ * check San Francisco's tomorrow.
+ */
+export function siteToday(now = new Date()) {
+  return siteNow(now).slice(0, 10);
+}
 
+export async function queryDbDaytimeAppointments(supabase, todayStr) {
+  console.log('[IntegCheck] Querying DB for current DC/PG daytime appointments on %s...', todayStr);
+
+  // The rows the roster reads (#387): DC/PG, still on the schedule
   const { data, error } = await supabase
     .from('daytime_appointments')
-    .select('external_id, service_category, title')
-    .eq('appointment_date', todayStr);
+    .select('external_id, service_category, title, pet_names')
+    .eq('appointment_date', todayStr)
+    .in('service_category', ['DC', 'PG'])
+    .is('gone_at', null);
 
   if (error) throw error;
 
@@ -335,6 +347,7 @@ async function queryDbDaytimeAppointments(supabase) {
     external_id: a.external_id,
     service_category: a.service_category,
     title: a.title,
+    petName: (a.pet_names || []).join(', '),
   }));
 
   console.log('[IntegCheck] DB returned %d daytime appointment(s) for today', appointments.length);
@@ -377,30 +390,41 @@ function compareResults(scraped, dbBoardings) {
 }
 
 /**
- * Smoke check: daytime DC/PG appointments visible in today's DOM column
- * should be present in the DB for today.
+ * Today's DC/PG visits, compared both ways (#387): each visit on the schedule must be in the database,
+ * and each current database row must be on the schedule. "Today" is San Francisco's date; a DOM
+ * visit's day is its data-ts read as a site clock value (its UTC date). A DOM visit is keyed by its
+ * ID and day, since a recurring visit keeps one ID across days.
  *
- * Filters DOM events to today's day column (by dayTs), then checks each
- * external_id against the DB result for today.
- *
- * Returns { passed, issues, domCount, dbCount }.
+ * @param {Array<{id: string, dayTs: number, title: string, petName?: string}>} domDaytime
+ * @param {Array<{external_id: string, title: string, petName?: string}>} dbDaytime  current DC/PG rows for today
+ * @param {string} todayStr  YYYY-MM-DD, San Francisco
+ * @returns {{ passed: boolean, issues: string[], domCount: number, dbCount: number }}
  */
-function compareDaytimeResults(domDaytime, dbDaytime) {
+export function compareDaytimeResults(domDaytime, dbDaytime, todayStr) {
   const issues = [];
-
-  // Filter to today's day column only (dayTs is midnight of the column in Unix seconds)
-  const todayMidnightSec = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
-  const tomorrowMidnightSec = todayMidnightSec + 86400;
-  const todayDom = domDaytime.filter(a => a.dayTs >= todayMidnightSec && a.dayTs < tomorrowMidnightSec);
+  const dayOf = (ts) => (ts > 0 ? new Date(ts * 1000).toISOString().slice(0, 10) : null);
+  const todayDom = domDaytime.filter(a => dayOf(a.dayTs) === todayStr);
+  const label = (pet, title) => (pet ? `${pet} — ${title}` : title);
 
   const dbIds = new Set(dbDaytime.map(a => a.external_id));
-
   for (const appt of todayDom) {
     if (!dbIds.has(appt.id)) {
-      const label = appt.petName ? `${appt.petName} — ${appt.title}` : appt.title;
-      console.log('[IntegCheck] ⚠️  Daytime missing from DB: %s ("%s")', appt.id, label);
-      issues.push(`Daytime missing from DB: ${label} (${appt.id})`);
+      console.log('[IntegCheck] ⚠️  Daytime missing from DB: %s ("%s")', appt.id, label(appt.petName, appt.title));
+      issues.push(`Daytime missing from DB: ${label(appt.petName, appt.title)} (${appt.id})`);
     }
+  }
+
+  // The other way: only against a page that shows today's visits (an empty column is its own issue)
+  if (todayDom.length > 0) {
+    const domIds = new Set(todayDom.map(a => a.id));
+    for (const row of dbDaytime) {
+      if (!domIds.has(row.external_id)) {
+        console.log('[IntegCheck] ⚠️  Daytime in DB but not on the schedule: %s ("%s")', row.external_id, label(row.petName, row.title));
+        issues.push(`In the database but not on the schedule: ${label(row.petName, row.title)} (${row.external_id})`);
+      }
+    }
+  } else if (dbDaytime.length > 0) {
+    issues.push(`The schedule shows no daytime visits today, but the database has ${dbDaytime.length}`);
   }
 
   const passed = issues.length === 0;
@@ -498,7 +522,7 @@ export async function reportAndRecord(supabase, message, { passed, issues, neede
 async function main() {
   console.log('[IntegCheck] === Integration check starting ===');
 
-  const today = new Date().toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
+  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric' }); // San Francisco's date in the report (#387)
 
   let supabase;
   try {
@@ -587,15 +611,16 @@ async function main() {
     process.exit(1);
   }
 
-  // Step 3: DB — boarding + daytime in parallel
+  // Step 3: DB — boarding + daytime in parallel. One San Francisco date for the whole daytime check.
+  const daytimeDate = siteToday();
   const [dbBoardings, dbDaytime] = await Promise.all([
     queryDbBoardings(supabase),
-    queryDbDaytimeAppointments(supabase),
+    queryDbDaytimeAppointments(supabase, daytimeDate),
   ]);
 
   // Step 4: Compare
   const { passed: boardingPassed, issues: boardingIssues } = compareResults(boardingAppointments, dbBoardings);
-  const { passed: daytimePassed, issues: daytimeIssues, domCount, dbCount } = compareDaytimeResults(daytimeAppointments, dbDaytime);
+  const { passed: daytimePassed, issues: daytimeIssues, domCount, dbCount } = compareDaytimeResults(daytimeAppointments, dbDaytime, daytimeDate);
 
   // Step 5: Report
   const { message, passed, issues, needed } = buildReport({

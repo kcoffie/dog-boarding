@@ -16,7 +16,6 @@ import {
   NIGHT_GONE_CODE,
   NIGHT_CHANGED_CODE,
 } from '../utils/paidNights';
-import { supabase } from '../lib/supabase';
 
 const DataContext = createContext(null);
 
@@ -231,28 +230,6 @@ export function DataProvider({ children }) {
     }
   };
 
-  // Returns a map of { [dateStr]: string[] } of unique DC/PG pet names for each requested date.
-  const queryDaytimePetNames = async (datesToQuery) => {
-    if (!datesToQuery || datesToQuery.length === 0) return {};
-    const { data, error } = await supabase
-      .from('daytime_appointments')
-      .select('appointment_date, pet_names')
-      .in('appointment_date', datesToQuery)
-      .in('service_category', ['DC', 'PG']);
-    if (error) {
-      console.error('[DataContext] queryDaytimePetNames error:', error);
-      return {};
-    }
-    const result = {};
-    for (const row of data ?? []) {
-      const d = row.appointment_date;
-      if (!result[d]) result[d] = new Set();
-      for (const name of row.pet_names ?? []) result[d].add(name);
-    }
-    for (const d of Object.keys(result)) result[d] = [...result[d]];
-    return result;
-  };
-
   const value = {
     // Data
     dogs,
@@ -284,7 +261,6 @@ export function DataProvider({ children }) {
     getNightPayment,
     getWorkedFollowingDay: getSupabaseWorkedFollowingDay,
     setWorkedFollowingDay,
-    queryDaytimePetNames,
     // Payment operations
     addPayment,
     deletePayment,

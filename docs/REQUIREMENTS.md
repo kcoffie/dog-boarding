@@ -1399,6 +1399,25 @@ Vercel crons call `/api/notify` at three windows each weekday morning (REQ-658, 
 
 ---
 
+### REQ-613: A visit the schedule no longer shows leaves the roster
+**Added:** #387 (2026-12-08) | **Status:** In progress
+
+A daytime (DC/PG) visit stays current only while the booking site's schedule shows it. Design: `docs/specs/387-stale-daytime-rows-design-note.md`.
+
+**Acceptance Criteria:**
+- Each schedule page read (nightly scan, Integration Check, roster refresh) is saved with `sync_daytime_page` (migration 035): its rows become current (`gone_at` null, `seen_at` = when the page was fetched)
+- A page judges a date only when its fetch was not redirected, the parser skipped no visit on it, the date is in the page's week, and the page showed at least one DC/PG visit on that date
+- On a judged date, a DC/PG row the page didn't show is marked gone (`gone_at`); Boarding rows are never marked
+- A check-in leftover (old ID, same series) is marked like any removed visit; the new ID is current
+- A row a newer read wrote or marked is never changed by an older read finishing later
+- A date where at least 2 of its current series would go, and that is more than half, is held (nothing marked) and reported (migration 036: a quiet day whose one visit is replaced is marked)
+- The roster and the Integration Check read only current rows (`gone_at is null`)
+- Booking-site requests: none added
+
+**Tests:** `src/__tests__/daytimeGoneMigration.test.js`, `src/__tests__/scraper/daytimeGone.test.js`, `src/__tests__/daytimeReadersFilterGone.test.js`, `src/__tests__/scraper/syncRunner.test.js`, `src/__tests__/notifyHelpers.test.js`, `src/__tests__/syncCronHandlers.test.js`, `src/__tests__/pictureOfDay.test.js`, `src/__tests__/integrationCheckDaytime.test.js`; on production, `supabase/checks/035_daytime_gone_check.sql` and `supabase/checks/036_daytime_stop_check.sql`
+
+---
+
 ## v4.3 — Integration Check
 
 ### REQ-620: Automated DB vs Live Schedule Check
@@ -1410,8 +1429,8 @@ An independent GH Actions script verifies that the DB matches the live external 
 - `scripts/integration-check.js` runs in GH Actions (`integration-check.yml`) at 1am, 9am, 5pm PDT and on-demand via `workflow_dispatch`
 - Loads session from DB (`sync_settings`); renders schedule page via Playwright (headless Chromium)
 - Extracts all boarding + DC/PG appointment IDs from live DOM
-- Queries DB: boardings in past-7d → today+7d window; daytime appointments for today
-- Flags: IDs on schedule missing from DB; IDs in DB with `Unknown` dog name; daytime events on schedule missing from DB
+- Queries DB: boardings in past-7d → today+7d window; current DC/PG daytime appointments (`gone_at` null) for San Francisco's today (#387; the runner's UTC date would be the next day at the 00:00 UTC run)
+- Flags: IDs on schedule missing from DB; IDs in DB with `Unknown` dog name; daytime events on schedule missing from DB; current daytime rows in the DB that today's schedule column doesn't show (#387), or one issue when the column is empty but the DB has rows. A DOM daytime visit is keyed by ID and day (a recurring visit keeps its ID across days)
 - Sends the text report to Kate through `sendAlert` (Telegram, REQ-652); exits 1 when the report was needed but not delivered
 - Exits 0 when the report was delivered or not needed: discrepancies are reported, not fatal
 - Every run that reaches the compare records its outcome in `cron_health` `integration-check` after the report (#422): `success` when the report was delivered or not needed, `failure` (`Integration Check report not delivered`) when it was needed and not delivered; `result` = `{ passed, issues, reported }`. A passing run 2 or 3 sends nothing, so this row is how `check:daily` (REQ-662) knows it ran
@@ -1419,7 +1438,7 @@ An independent GH Actions script verifies that the DB matches the live external 
 - Daycare-only schedule titles are not boarding candidates: PG day schedules, make-up days, no charge, daycare, N/C, a bare date, and `Wknd DC` / `Weekend DC` without a date range (#272). A title that merely names the "DC full-time" tier still is (#198)
 - Step 3 (Claude vision name-check) silently skipped when `ANTHROPIC_API_KEY` has no credits
 
-**Tests:** `src/__tests__/integrationCheckFilter.test.js` (daycare-only filter), `src/__tests__/integrationCheckReport.test.js` (report and exit code). The Playwright compare itself is verified manually.
+**Tests:** `src/__tests__/integrationCheckFilter.test.js` (daycare-only filter), `src/__tests__/integrationCheckReport.test.js` (report and exit code), `src/__tests__/integrationCheckDaytime.test.js` (daytime compare both ways, San Francisco's date). The Playwright extraction itself is verified manually.
 
 ---
 

@@ -95,7 +95,8 @@ function innerText(html, className) {
  * Convert a Unix timestamp (seconds) to a YYYY-MM-DD date string.
  *
  * data-ts values are site clock values (ADR-009): a San Francisco clock time
- * written as UTC (09:00Z = 9am), so their UTC date is the day column's date.
+ * written as UTC (09:00Z = 9am), so their UTC date is the San Francisco date of the
+ * visit's start (#387: not always a day of the page's week).
  *
  * Error-handling: returns null for falsy or unparseable inputs.
  *
@@ -133,7 +134,19 @@ function tsToDate(unixSeconds) {
  * @returns {Array<Object>} Flat array of appointment objects ready for upsert
  */
 export function parseDaytimeSchedulePage(html) {
+  return parseDaytimeSchedulePageDetailed(html).rows;
+}
+
+/**
+ * The same parse, with how many appointment blocks were skipped (#387): a visit the parser drops
+ * (no data-id, an unreadable data-ts) is still on the page, so a page with any skip judges nothing.
+ *
+ * @param {string} html
+ * @returns {{ rows: Array<Object>, skipped: number }}
+ */
+export function parseDaytimeSchedulePageDetailed(html) {
   const appointments = [];
+  let skipped = 0;
 
   // Match every <a> block carrying a data-id attribute.
   // Appointment links have no nested <a> elements, so non-greedy [\s\S]*? is safe.
@@ -150,14 +163,20 @@ export function parseDaytimeSchedulePage(html) {
     if (!href.includes('/schedule/a/')) continue;
 
     const externalId = attr(attrStr, 'data-id');
-    if (!externalId) continue;
+    if (!externalId) {
+      skipped++;
+      logWarn(`Skipping an appointment link with an empty data-id (${href})`);
+      continue;
+    }
 
     // --- Date resolution ---
-    // Decision: data-ts is the day-column's midnight timestamp. If missing or
-    // unparseable, the event cannot be dated → skip and warn.
+    // data-ts is a site clock value: for a DC/PG visit it is the visit's start, not the column's
+    // midnight, and an open visit can carry an earlier day than the page's week (#387). If missing
+    // or unparseable, the event cannot be dated → skip and warn.
     const dayTsRaw = parseInt(attr(attrStr, 'data-ts') || '0', 10);
     const appointmentDate = tsToDate(dayTsRaw);
     if (!appointmentDate) {
+      skipped++;
       logWarn(`Skipping event ${externalId} — unparseable data-ts: "${attr(attrStr, 'data-ts')}"`);
       continue;
     }
@@ -271,59 +290,92 @@ export function parseDaytimeSchedulePage(html) {
     if (a.appointment_date) dates.add(a.appointment_date);
   }
   const catSummary = Object.entries(byCategory).map(([k, v]) => `${k}: ${v}`).join(', ');
-  log(`Parsed ${appointments.length} appointments — ${catSummary || 'none'} across ${dates.size} date(s)`);
-  return appointments;
+  log(`Parsed ${appointments.length} appointments — ${catSummary || 'none'} across ${dates.size} date(s)${skipped ? `, ${skipped} skipped` : ''}`);
+  return { rows: appointments, skipped };
+}
+
+// The categories a page judges (#387): what the roster and the Integration Check read. A Boarding
+// event can carry a day outside the page's week, and is never marked.
+const JUDGED_CATEGORIES = new Set(['DC', 'PG']);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The seven days a week page shows, Sunday to Saturday, built from the same date parts as its URL
+ * (`buildWeekUrl` and the roster refresh read getFullYear/getMonth/getDate), as YYYY-MM-DD.
+ *
+ * @param {Date} pageDate  the date the page URL was built from
+ * @returns {string[]}
+ */
+export function pageWeek(pageDate) {
+  const midnight = Date.UTC(pageDate.getFullYear(), pageDate.getMonth(), pageDate.getDate()); // real-moment: the page URL is built from these local parts
+  const weekday = new Date(midnight).getUTCDay();
+  return Array.from({ length: 7 }, (_, i) => new Date(midnight + (i - weekday) * DAY_MS).toISOString().slice(0, 10));
 }
 
 /**
- * Upsert a batch of daytime appointments into the daytime_appointments table.
+ * The dates one page may judge (#387, design note "What a page may judge"): none when the fetch was
+ * redirected or the parser skipped a visit; otherwise the days of the page's week on which the page
+ * showed at least one DC/PG visit. A day with none is never judged, so a cut-short page can't empty it.
  *
- * Strategy: deduplicate the input batch by (external_id, appointment_date)
- * before sending — prevents Supabase errors when two fetched pages overlap on
- * the same week and return the same event twice. Last occurrence wins.
- *
- * onConflict='external_id,appointment_date' means a re-sync of the same day
- * updates status/times/pets in place rather than inserting a duplicate row.
- *
- * Error-handling: a Supabase-level error is logged and reported in the return
- * value; it does NOT throw so the cron caller can decide whether to treat it
- * as fatal.
- *
- * @param {Object} supabase              - Supabase client (service-role for cron)
- * @param {Array<Object>} appointments   - Output from parseDaytimeSchedulePage
- * @returns {Promise<{ upserted: number, errors: number }>}
+ * @param {{ rows: Array<{appointment_date: string, service_category: string|null}>, skipped: number,
+ *   redirected: boolean, pageDate: Date }} page
+ * @returns {string[]} sorted YYYY-MM-DD
  */
-export async function upsertDaytimeAppointments(supabase, appointments) {
-  // Decision: nothing to do → skip the DB round-trip entirely.
-  if (appointments.length === 0) {
-    log('No daytime appointments to upsert — skipping');
-    return { upserted: 0, errors: 0 };
-  }
+export function judgedDates({ rows, skipped, redirected, pageDate }) {
+  if (redirected || skipped > 0) return [];
+  const week = new Set(pageWeek(pageDate));
+  const dates = new Set(rows
+    .filter((r) => JUDGED_CATEGORIES.has(r.service_category) && week.has(r.appointment_date))
+    .map((r) => r.appointment_date));
+  return [...dates].sort();
+}
 
-  // Deduplicate by composite key; last occurrence wins (more recent parse data).
-  const seen = new Map();
-  for (const appt of appointments) {
-    seen.set(`${appt.external_id}|${appt.appointment_date}`, appt);
-  }
-  const deduped = Array.from(seen.values());
+/**
+ * Whether a fetch ended on a page other than the week asked for. A server fetch follows redirects
+ * (auth.js), so a redirect to another week would otherwise read as the week requested. A redirect to
+ * another URL of the same week (e.g. the site moving to the week's Sunday) is the same page.
+ *
+ * @param {{ redirected?: boolean, url?: string }} response
+ * @param {string} requested  the URL fetched
+ * @param {Date} pageDate     the date the URL was built from
+ */
+export function wasRedirected(response, requested, pageDate) {
+  const finalUrl = typeof response.url === 'string' ? response.url : '';
+  if (response.redirected !== true && (finalUrl === '' || finalUrl === requested)) return false;
+  const m = finalUrl.match(/\/schedule\/days-7\/(\d{4})\/(\d{1,2})\/(\d{1,2})\/?(?:[?#].*)?$/);
+  if (!m) return true;
+  const landed = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])); // real-moment: the URL's local calendar date, as buildWeekUrl writes it
+  return pageWeek(landed)[0] !== pageWeek(pageDate)[0];
+}
 
-  if (deduped.length < appointments.length) {
-    log(`Deduped ${appointments.length} → ${deduped.length} before upsert`);
-  }
-
-  log(`Upserting ${deduped.length} daytime appointments`);
-
-  const { error } = await supabase
-    .from('daytime_appointments')
-    .upsert(deduped, { onConflict: 'external_id,appointment_date' });
-
+/**
+ * Save one page's visits and mark the judged dates' DC/PG rows it didn't show (migration 035,
+ * `sync_daytime_page`). The database function does both in one call, compares against the page's
+ * fetch time so an older read never undoes a newer one, and holds a date that would lose more than
+ * half of its series. A database error is reported, never thrown: the caller decides what it means.
+ *
+ * @param {Object} supabase  service-role client
+ * @param {{ rows: Array<Object>, judged: string[], fetchedAt: string }} page
+ * @returns {Promise<{ upserted: number, marked: number, held: string[], errors: number }>}
+ */
+export async function saveDaytimePage(supabase, { rows, judged, fetchedAt }) {
+  const { data, error } = await supabase.rpc('sync_daytime_page', {
+    p_rows: rows,
+    p_judged_dates: judged,
+    p_fetched_at: fetchedAt,
+  });
   if (error) {
-    // Decision: log details for diagnosis; return error count so the cron
-    // health record captures the failure without crashing the whole cron run.
-    logWarn(`Upsert failed — ${error.message} (code: ${error.code})`);
-    return { upserted: 0, errors: deduped.length };
+    logWarn(`Saving the page failed: ${error.message} (code: ${error.code})`);
+    return { upserted: 0, marked: 0, held: [], errors: 1 };
   }
-
-  log(`Upserted ${deduped.length} daytime appointments`);
-  return { upserted: deduped.length, errors: 0 };
+  // The function always returns its counts: without them the save can't be confirmed
+  if (data === null || typeof data !== 'object') {
+    logWarn('Saving the page returned no result');
+    return { upserted: 0, marked: 0, held: [], errors: 1 };
+  }
+  const held = Array.isArray(data.held) ? data.held : [];
+  const upserted = data.upserted ?? 0;
+  const marked = data.marked ?? 0;
+  log(`Saved ${upserted} daytime visits; marked ${marked} gone on ${judged.join(', ') || 'no date'}${held.length ? `; held ${held.join(', ')}` : ''}`);
+  return { upserted, marked, held, errors: 0 };
 }

@@ -34,9 +34,11 @@ vi.mock('../../lib/scraper/syncQueue.js', () => ({
   getQueueDepth: vi.fn(),
 }));
 
-vi.mock('../../lib/scraper/daytimeSchedule.js', () => ({
-  parseDaytimeSchedulePage: vi.fn(() => []),
-  upsertDaytimeAppointments: vi.fn(() => ({ upserted: 0, errors: 0 })),
+// The parse and the database save are faked; which days a page judges and the redirect rule are real
+vi.mock('../../lib/scraper/daytimeSchedule.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  parseDaytimeSchedulePageDetailed: vi.fn(() => ({ rows: [], skipped: 0 })),
+  saveDaytimePage: vi.fn(async () => ({ upserted: 0, marked: 0, held: [], errors: 0 })),
 }));
 
 vi.mock('../../lib/scraper/extraction.js', async (importOriginal) => ({
@@ -55,7 +57,7 @@ vi.mock('../../lib/scraper/forms.js', () => ({
 import { setSession, authenticatedFetch, SiteThrottled } from '../../lib/scraper/auth.js';
 import { getSiteSession, clearSiteSession, SiteAccessError } from '../../lib/scraper/siteAccess.js';
 import { enqueue, dequeueOne, markDone, markFailed, resetStuck, getQueueDepth } from '../../lib/scraper/syncQueue.js';
-import { parseDaytimeSchedulePage, upsertDaytimeAppointments } from '../../lib/scraper/daytimeSchedule.js';
+import { parseDaytimeSchedulePageDetailed, saveDaytimePage } from '../../lib/scraper/daytimeSchedule.js';
 import { fetchAppointmentDetails } from '../../lib/scraper/extraction.js';
 import { mapAndSaveAppointment } from '../../lib/scraper/mapping.js';
 import { fetchAndStoreBoardingForm, formJobPetMatches } from '../../lib/scraper/forms.js';
@@ -155,8 +157,8 @@ describe('runScheduleSync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getQueueDepth.mockResolvedValue(0);
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 0, errors: 0 });
-    parseDaytimeSchedulePage.mockReturnValue([]);
+    saveDaytimePage.mockResolvedValue({ upserted: 0, marked: 0, held: [], errors: 0 });
+    parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [], skipped: 0 });
   });
 
   it('returns action=session_failed when getSiteSession throws', async () => {
@@ -575,8 +577,8 @@ describe('REQ-109 runScheduleSync', () => {
     getSiteSession.mockResolvedValue('session=abc');
     enqueue.mockResolvedValue(undefined);
     getQueueDepth.mockResolvedValue(0);
-    parseDaytimeSchedulePage.mockReturnValue([]);
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 0, errors: 0 });
+    parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [], skipped: 0 });
+    saveDaytimePage.mockResolvedValue({ upserted: 0, marked: 0, held: [], errors: 0 });
     servePages();
   });
   afterEach(() => vi.useRealTimers());
@@ -863,15 +865,60 @@ describe('REQ-109 runScheduleSync', () => {
     expect(result.queued).toBe(1);
   });
 
-  it("upserts every page's daytime events in one call and reports its counts", async () => {
-    parseDaytimeSchedulePage.mockReturnValueOnce([{ id: 'd1' }]).mockReturnValueOnce([{ id: 'd2' }]).mockReturnValueOnce([{ id: 'd3' }]);
-    upsertDaytimeAppointments.mockResolvedValue({ upserted: 2, errors: 1 });
+  // Pages on Mon 10-19: this week (10-18 to 10-24), next week (10-25 to 10-31), cursor week (11-15 to 11-21)
+  const dc = (id, day) => ({ external_id: id, appointment_date: day, service_category: 'DC' });
+
+  /** @requirements REQ-613 */
+  it('REQ-613: saves each page on its own, with the days of its week that show a DC/PG visit', async () => {
+    const thisWeek = [dc('d1', '2026-10-19'), dc('d2', '2026-10-16'), { ...dc('b1', '2026-10-20'), service_category: 'Boarding' }];
+    const nextWeek = [dc('d3', '2026-10-27')];
+    const cursorWeek = [dc('d4', '2026-11-16'), dc('d5', '2026-11-18')];
+    parseDaytimeSchedulePageDetailed
+      .mockReturnValueOnce({ rows: thisWeek, skipped: 0 })
+      .mockReturnValueOnce({ rows: nextWeek, skipped: 0 })
+      .mockReturnValueOnce({ rows: cursorWeek, skipped: 0 });
+    saveDaytimePage
+      .mockResolvedValueOnce({ upserted: 3, marked: 2, held: [], errors: 0 })
+      .mockResolvedValueOnce({ upserted: 1, marked: 0, held: ['2026-10-27'], errors: 0 })
+      .mockResolvedValueOnce({ upserted: 0, marked: 0, held: [], errors: 1 });
     const db = makeDb({ cursor: '2026-11-16' });
     const result = await runScheduleSync(db);
-    expect(upsertDaytimeAppointments).toHaveBeenCalledTimes(1);
-    expect(upsertDaytimeAppointments).toHaveBeenCalledWith(db, [{ id: 'd1' }, { id: 'd2' }, { id: 'd3' }]);
-    expect(result.daytimeUpserted).toBe(2);
+
+    expect(saveDaytimePage).toHaveBeenCalledTimes(3);
+    const pages = saveDaytimePage.mock.calls.map(([d, page]) => ({ db: d === db, rows: page.rows, judged: page.judged }));
+    expect(pages).toEqual([
+      // 10-16 is before the page's week (an open visit) and the Boarding row isn't judged
+      { db: true, rows: thisWeek, judged: ['2026-10-19'] },
+      { db: true, rows: nextWeek, judged: ['2026-10-27'] },
+      { db: true, rows: cursorWeek, judged: ['2026-11-16', '2026-11-18'] },
+    ]);
+    expect(saveDaytimePage.mock.calls.every(([, page]) => !Number.isNaN(Date.parse(page.fetchedAt)))).toBe(true);
+    expect(result.daytimeUpserted).toBe(4);
+    expect(result.daytimeGone).toBe(2);
+    expect(result.daytimeHeld).toEqual(['2026-10-27']);
     expect(result.daytimeErrors).toBe(1);
+    expect(result.daytimeUnjudged).toBe(0);
+  });
+
+  /** @requirements REQ-613 */
+  it('REQ-613: a page with a visit the parser skipped judges no day, and is counted', async () => {
+    parseDaytimeSchedulePageDetailed.mockReturnValueOnce({ rows: [dc('d1', '2026-10-19')], skipped: 1 });
+    const result = await runScheduleSync(makeDb({ cursor: '2026-11-16' }));
+    expect(saveDaytimePage.mock.calls[0][1].judged).toEqual([]);
+    expect(result.daytimeUnjudged).toBe(1);
+  });
+
+  /** @requirements REQ-613 */
+  it('REQ-613: a page redirected to another week judges no day; one moved within its week still does', async () => {
+    parseDaytimeSchedulePageDetailed.mockReturnValue({ rows: [dc('d1', '2026-10-19'), dc('d3', '2026-10-27')], skipped: 0 });
+    authenticatedFetch.mockImplementation((url) => Promise.resolve({
+      ok: true, status: 200, text: () => Promise.resolve(`<html><body>${DAYCARE_ONLY}</body></html>`),
+      redirected: true,
+      url: url.endsWith('/2026/10/19') ? `${SITE}/schedule/days-7/2026/10/18` : `${SITE}/schedule/days-7/2026/12/6`,
+    }));
+    const result = await runScheduleSync(makeDb({ cursor: '2026-11-16' }));
+    expect(saveDaytimePage.mock.calls.map(([, page]) => page.judged)).toEqual([['2026-10-19'], [], []]);
+    expect(result.daytimeUnjudged).toBe(2);
   });
 
   it('saves the cursor + 7 days on the existing settings row', async () => {

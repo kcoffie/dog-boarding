@@ -95,6 +95,7 @@ async function queryAppointmentsByDate(supabase, dateStr, label) {
     .select('external_id, series_id, worker_external_id, pet_names, client_name, service_category, title, updated_at')
     .eq('appointment_date', dateStr)
     .in('service_category', ['DC', 'PG'])
+    .is('gone_at', null) // #387: a visit the schedule no longer shows is not on the roster
     .order('worker_external_id');
 
   if (error) {

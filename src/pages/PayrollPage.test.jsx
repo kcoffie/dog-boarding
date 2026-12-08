@@ -75,7 +75,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
 
   const mockAddPayment = vi.fn();
   const mockDeletePayment = vi.fn();
-  const mockQueryDaytimePetNames = vi.fn().mockResolvedValue({});
 
   // nightAssignments array (shape mirrors useNightAssignments return value)
   const mockNightAssignmentsArray = [
@@ -86,14 +85,12 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockQueryDaytimePetNames.mockResolvedValue({});
     useData.mockReturnValue({
       dogs: mockDogs,
       boardings: mockBoardings,
       settings: mockSettings,
       getNightAssignment: (date) => mockNightAssignments[date] || '',
       nightAssignments: mockNightAssignmentsArray,
-      queryDaytimePetNames: mockQueryDaytimePetNames,
       payments: [],
       getNetPercentageForDate: () => 65,
       addPayment: mockAddPayment,
@@ -127,7 +124,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: () => '',
         nightAssignments: [],
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [],
         getNetPercentageForDate: () => 65,
         addPayment: mockAddPayment,
@@ -149,7 +145,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: (date) => assignments[date] || '',
         nightAssignments: mockNightAssignmentsArray,
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [],
         getNetPercentageForDate: () => 65,
         addPayment: mockAddPayment,
@@ -171,7 +166,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: (date) => mockNightAssignments[date] || '',
         nightAssignments: mockNightAssignmentsArray,
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [{
           id: '1',
           employeeName: 'Kate',
@@ -258,7 +252,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: () => '',
         nightAssignments: [],
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [{
           id: '1',
           employeeName: 'Kate',
@@ -288,7 +281,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: () => '',
         nightAssignments: [],
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [{
           id: '1',
           employeeName: 'Kate',
@@ -321,7 +313,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: () => '',
         nightAssignments: [],
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [{
           id: 'payment-1',
           employeeName: 'Kate',
@@ -370,7 +361,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: () => '',
         nightAssignments: [],
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [],
         getNetPercentageForDate: () => 65,
         addPayment: mockAddPayment,
@@ -396,7 +386,6 @@ describe('REQ-041, REQ-042, REQ-043: PayrollPage', () => {
         settings: mockSettings,
         getNightAssignment: (date) => (date === dates.day1 ? 'Kate' : ''),
         nightAssignments: [{ id: '1', date: dates.day1, employeeId: 'emp-1', workedFollowingDay: true }],
-        queryDaytimePetNames: mockQueryDaytimePetNames,
         payments: [],
         getNetPercentageForDate: () => 65,
         addPayment: mockAddPayment,

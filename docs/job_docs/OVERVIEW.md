@@ -47,16 +47,16 @@ Daytime data is refreshed far more frequently — every job that touches AGYD al
 
 | Time (PDT) | Job | How |
 |---|---|---|
-| 1:00 AM | `integration-check` (Step 0) | `runScheduleSync()` → `upsertDaytimeAppointments()` |
+| 1:00 AM | `integration-check` (Step 0) | `runScheduleSync()` → `saveDaytimePage()` |
 | 4:00 AM | `notify-4am` | `refreshDaytimeSchedule()` |
 | 7:00 AM | `notify-7am` | `refreshDaytimeSchedule()` |
 | 8:30 AM | `notify-830am` | `refreshDaytimeSchedule()` |
-| 9:00 AM | `integration-check` (Step 0) | `runScheduleSync()` → `upsertDaytimeAppointments()` |
+| 9:00 AM | `integration-check` (Step 0) | `runScheduleSync()` → `saveDaytimePage()` |
 | 3:00 PM | `notify-friday-pm` (Fri only) | `refreshDaytimeSchedule()` |
-| 5:00 PM | `integration-check` (Step 0) | `runScheduleSync()` → `upsertDaytimeAppointments()` |
-| 5:05 PM | `cron-schedule` | `parseDaytimeSchedulePage()` → `upsertDaytimeAppointments()` |
+| 5:00 PM | `integration-check` (Step 0) | `runScheduleSync()` → `saveDaytimePage()` |
+| 5:05 PM | `cron-schedule` | `runScheduleSync()` → `saveDaytimePage()` |
 
-On a weekday, daytime appointments are refreshed up to 8 times. The `notify-intraday` job does **not** refresh from AGYD — it reads `boardings` from the DB only.
+On a weekday, daytime appointments are refreshed up to 8 times. Each save also marks `gone_at` on the DC/PG visits of the days the page judged that it no longer shows (#387, REQ-613); every reader filters `gone_at is null`. The `notify-intraday` job does **not** refresh from AGYD — it reads `boardings` from the DB only.
 
 ---
 
