@@ -15,7 +15,7 @@ A backup counts only once a restore from it has worked (#393).
 3. **`supabase db dump` (Supabase's documented path):** roles, schema and data across schemas, sign-in accounts included. It switches to the `postgres` role, so it needs the full-power connection string and can't use a read-only login.
 4. **A paid Supabase plan** (daily backups inside Supabase). The copy lives with the provider it is meant to protect against.
 
-**Choice: 1**, with a narrow read-only login. Option 3's main gain, sign-in accounts with the same IDs, isn't needed: no table depends on them, and after a total loss the few accounts are recreated by hand. Option 4 can be added later; it doesn't replace a copy outside Supabase.
+**Choice: 1**, with a narrow read-only login. Option 3's main gain, sign-in accounts with the same IDs, isn't needed: after a total loss the few accounts are recreated by hand. (Correction, 12-14 first drill: four tables do link to accounts through a `user_id` "who created it" column, from the original schema file rather than the migrations. The restore makes a placeholder account per linked ID before restoring the links; see Restore drill.) Option 4 can be added later; it doesn't replace a copy outside Supabase.
 
 ## Design
 ### Backup job (nightly)
@@ -42,7 +42,7 @@ A backup counts only once a restore from it has worked (#393).
 - **Kept:** private repos allow 1–400 days. Daily copies 30 days, Monday copies 90, the first copy of each month 400. A few MB each; GitHub Free includes 500 MB of artifact storage. The repo's retention setting must be 400 days; the job fails if it's lower, rather than letting the monthly copy expire early.
 - **A green dump with bad data in it:** pay rows are only ever soft-deleted (#389), so their counts never fall. The job compares the manifest with the previous one and alerts on any drop in a pay table's count, or a sharp drop in dump size.
 - **Not included:**
-  - Sign-in accounts (`auth`): recreated by hand after a total loss (RUNBOOK).
+  - Sign-in accounts (`auth`): recreated by hand after a total loss (RUNBOOK). The app's `user_id` links to them are restored against placeholder accounts with the same IDs.
   - The private roster-image bucket: images can be regenerated, and old ones are lost. After a restore, old `message_log` image paths point at nothing. The RUNBOOK recreates the bucket as private and re-runs migration 026's storage policy.
 - **Workflow hygiene:** `permissions: {}` for the backup (`actions: read` for the drill's download), `concurrency`, `timeout-minutes`. It runs on schedule and manual dispatch only, never on pull requests.
 - **No booking-site requests.**
@@ -56,7 +56,7 @@ A backup counts only once a restore from it has worked (#393).
   - the pay-table checksums match;
   - the counts of functions, triggers and policies match.
 
-  A full custom-format restore creates triggers after the data loads, so the paid-night lock triggers (032) don't fire. Any data-only path sets `session_replication_role = replica` (RUNBOOK).
+  The restore runs in three passes (structure, data, then indexes, constraints and triggers). Before the last, it creates the `backup_reader` role the grants name, and one placeholder account per ID the app's tables link to, so every link restores. A full custom-format restore creates triggers after the data loads, so the paid-night lock triggers (032) don't fire. Any data-only path sets `session_replication_role = replica` (RUNBOOK).
 - **Once by hand, with Kate, before 12-23** (the real recovery path):
   1. Restore into a new, empty Supabase project.
   2. Blank the booking-site session there right away.

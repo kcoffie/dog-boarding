@@ -138,7 +138,7 @@ Jobs that run independently of the sync pipeline to catch failures the pipeline 
 
 **Alerts:** a failed run, or a backup whose `payments` count fell (or another pay table or the dump halved), alerts Kate on Telegram from the run; ops-watch reports the newest *successful* backup older than 30 h and drill older than 35 days (from `cron_health_log`), and `check:daily` shows both rows.
 
-**Not in the backup:** sign-in accounts (recreated by hand) and the roster-image bucket (images regenerate). Restore steps: RUNBOOK, "Restore the database".
+**Not in the backup:** sign-in accounts (recreated by hand; the app's `user_id` links restore against placeholder accounts) and the roster-image bucket (images regenerate). Restore steps: RUNBOOK, "Restore the database".
 
 ### `integration-check` — 1am, 9am, 5pm PDT (3× daily)
 **What:** The main system health check. Uses Playwright (real browser) to render the AGYD schedule page, compares what it sees against what's in the DB, and sends the report to Kate (Telegram, REQ-652).

@@ -206,10 +206,10 @@ The nightly backup and the monthly restore drill run in the private backups repo
 ### Restore the database (#393)
 Never into production unless production is lost. Steps (to be timed in the first drill by hand):
 1. Download the newest backup artifact from the backups repo (Actions → Backup → the run → artifact) and decrypt with the `age` key from Kate's password manager: `age -d -i key.txt -o db.dump db.dump.age` (and `manifest.tsv.age`).
-2. Create an empty Supabase project. Restore with `pg_restore` 17 as `postgres`, using the project's session-pooler string: `pg_restore --no-owner --dbname "<connection string>" db.dump`. A data-only restore into an existing schema needs `SET session_replication_role = replica` first (the paid-night lock triggers, 032).
+2. Create an empty Supabase project and restore with `pg_restore` 17 as `postgres`, using the project's session-pooler string, the way the backups repo's `scripts/drill.sh` does: create the `backup_reader` role (`NOLOGIN`, the grants name it), restore `--section=pre-data` then `--section=data`, insert one placeholder sign-in account per ID the app's tables link to (`scripts/auth_refs.py` writes the SQL from the dump's post-data section), then restore `--section=post-data`. "schema public already exists" is expected. A data-only restore into an existing schema needs `SET session_replication_role = replica` first (the paid-night lock triggers, 032).
 3. **Right away:** blank the booking-site session (`UPDATE site_access SET session_cookies = NULL;`), so the copy can't act on the site.
 4. Recreate the private `roster-images` bucket and re-run migration 026's storage policy. Old `message_log` image paths point at nothing; that's expected.
-5. Recreate the sign-in accounts by hand (they aren't in the backup).
+5. Recreate the sign-in accounts by hand (they aren't in the backup). Old rows keep pointing at the placeholder accounts (who created them); new work uses the new accounts.
 6. Check against the manifest: run the backups repo's `scripts/manifest.sql` (after `SET TimeZone = 'UTC'; SET DateStyle = 'ISO'; SET extra_float_digits = 3;`) and compare.
 7. Point the app at it only with that project's `VITE_SUPABASE_*`, and no messaging or booking-site secrets, until it's meant to replace production.
 
