@@ -1,6 +1,6 @@
 /**
  * /api/ops-watch handler: auth, dry run, cron_health, and the data it hands to the rules (REQ-651).
- * @requirements REQ-651, REQ-652, REQ-657, REQ-658, REQ-659, REQ-660, REQ-662
+ * @requirements REQ-651, REQ-652, REQ-657, REQ-658, REQ-659, REQ-660, REQ-662, REQ-665
  *
  * Boundaries faked: Supabase (a chainable fake returning queued results per table), fetch
  * (GitHub + the roster image), Kate's alert channel (alertAndLog), and the cron_health writer.
@@ -48,7 +48,11 @@ function healthy() {
       { cron_name: 'notify-830am-claim', status: 'success', result: { date: '2026-10-16' } },
     ], error: null },
   ];
-  results.cron_health_log = [{ data: [{ ran_at: ago(23.5), status: 'success', error_msg: null }], error: null }];
+  results.cron_health_log = [
+    { data: [{ ran_at: ago(23.5), status: 'success', error_msg: null }], error: null }, // check-daily
+    { data: [{ ran_at: ago(7) }], error: null }, // db-backup
+    { data: [{ ran_at: ago(15 * 24) }], error: null }, // db-restore-drill
+  ];
   results.message_log = [{ data: [{ wamid: 'w1', sent_at: ago(0.1) }], error: null }];
   results.message_delivery_status = [{ data: [{ wamid: 'w1' }], error: null }];
   results.site_access = [{ data: [{ blocked_at: null, blocked_reason: null }], error: null }];
@@ -179,6 +183,27 @@ describe('what the rules are given', () => {
     results.cron_health_log[0] = { data: [], error: null };
     const res = await call(AUTH, { dryRun: '1' });
     expect(res.body.findings).toEqual(['Daily check has never recorded a scheduled run']);
+  });
+
+  it('REQ-665: the backup rule reads the newest SUCCESSFUL db-backup and db-restore-drill runs from the run log (#392)', async () => {
+    await call(AUTH, { dryRun: '1' });
+    const log = calls.filter(([t]) => t === 'cron_health_log').map(([, m, ...a]) => [m, ...a]);
+    expect(log).toEqual(expect.arrayContaining([
+      ['eq', 'cron_name', 'db-backup'],
+      ['eq', 'cron_name', 'db-restore-drill'],
+      ['eq', 'status', 'success'],
+    ]));
+    expect(log.filter(([m, k]) => m === 'eq' && k === 'status')).toHaveLength(2);
+    // cron_health's latest row (a failed run overwrites it) is never read for these.
+    expect(calls.some(([t, m, k, v]) => t === 'cron_health' && m === 'eq' && k === 'cron_name' && String(v).startsWith('db-'))).toBe(false);
+  });
+
+  it("REQ-665: a backup whose last success is 31 h old is a finding; the drill's time comes from its own row (#392)", async () => {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    results.cron_health_log[1] = { data: [{ ran_at: ago(31) }], error: null };
+    results.cron_health_log[2] = { data: [], error: null };
+    const res = await call(AUTH, { dryRun: '1' });
+    expect(res.body.findings).toEqual(['Database backup: last success 31h ago (limit 30h)', 'Restore drill has never passed']);
   });
 
   it('the roster query asks only for sent morning roster rows (4am, 7am, 8:30am), and null wamids are dropped', async () => {

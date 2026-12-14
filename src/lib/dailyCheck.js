@@ -11,7 +11,7 @@
  *
  * Every date and time is San Francisco time.
  *
- * @requirements REQ-662
+ * @requirements REQ-662, REQ-665
  */
 import { pacificClock, isWeekday, CLAIM_ROWS } from './rosterTrigger.js';
 import { ALERT_JOBS as OPS_ALERT_JOBS } from './opsWatch.js';
@@ -111,6 +111,32 @@ export function checkNightly(cronRows, now) {
     if (row.status !== 'success') return result('nightly', name, 'fail', `${name} ${row.status} at ${sfTime(row.last_ran_at)}`);
     return result('nightly', name, 'pass', `${name} success at ${sfTime(row.last_ran_at)}`);
   });
+}
+
+/** The database backup (#392): its newest run succeeded within this long (10:23 UTC nightly, GitHub may start it late). */
+export const BACKUP_MAX_AGE_MS = 30 * HOUR_MS;
+/** The restore drill (#393): monthly, on the 1st. */
+export const DRILL_MAX_AGE_MS = 35 * 24 * HOUR_MS;
+
+/**
+ * The database backup and restore drill (REQ-665), from their cron_health rows (the newest run).
+ * Backup: a failed run or none within 30 h is a fail (no fresh copy of the pay data); never run is a
+ * warn (it ages to a fail). Drill: a failed run is a fail; older than 35 days or never run is a warn.
+ */
+export function checkBackupRows(cronRows, now) {
+  const age = (row) => now.getTime() - new Date(row.last_ran_at).getTime();
+  const backup = cronRows['db-backup'];
+  const drill = cronRows['db-restore-drill'];
+  const out = [];
+  if (!backup?.last_ran_at) out.push(result('backup', 'db-backup', 'warn', 'The database backup has never run'));
+  else if (backup.status !== 'success') out.push(result('backup', 'db-backup', 'fail', `Database backup ${backup.status} at ${sfTime(backup.last_ran_at)}: ${backup.error_msg || 'no error recorded'}`));
+  else if (age(backup) > BACKUP_MAX_AGE_MS) out.push(result('backup', 'db-backup', 'fail', `Database backup last ran ${sfTime(backup.last_ran_at)}, more than 30 h ago`));
+  else out.push(result('backup', 'db-backup', 'pass', `Database backup success at ${sfTime(backup.last_ran_at)}`));
+  if (!drill?.last_ran_at) out.push(result('backup', 'db-restore-drill', 'warn', 'The restore drill has never run'));
+  else if (drill.status !== 'success') out.push(result('backup', 'db-restore-drill', 'fail', `Restore drill ${drill.status} at ${sfTime(drill.last_ran_at)}: ${drill.error_msg || 'no error recorded'}`));
+  else if (age(drill) > DRILL_MAX_AGE_MS) out.push(result('backup', 'db-restore-drill', 'warn', `Restore drill last passed ${sfTime(drill.last_ran_at)}, more than 35 days ago`));
+  else out.push(result('backup', 'db-restore-drill', 'pass', `Restore drill passed at ${sfTime(drill.last_ran_at)}`));
+  return out;
 }
 
 /**
@@ -312,6 +338,7 @@ export function evaluate(s, now) {
   return [
     ...checkRosters(s.cronRows, now),
     ...checkNightly(s.cronRows, now),
+    ...checkBackupRows(s.cronRows, now),
     ...checkScheduleRun(s.cronRows.schedule),
     ...checkSiteAccess(s.siteAccess, now),
     ...checkQueue(s.queue),

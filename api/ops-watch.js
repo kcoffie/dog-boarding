@@ -58,6 +58,18 @@ function makeDeps(supabase) {
       return rows[0] ?? null;
     },
 
+    /** The newest successful backup and restore drill (#392, #393), from the run log. */
+    async loadBackupRuns() {
+      const last = async (name) => {
+        const rows = await must(supabase.from('cron_health_log').select('ran_at')
+          .eq('cron_name', name).eq('status', 'success')
+          .order('ran_at', { ascending: false }).limit(1));
+        return rows[0]?.ran_at ?? null;
+      };
+      const [backup, drill] = await Promise.all([last('db-backup'), last('db-restore-drill')]);
+      return { backup, drill };
+    },
+
     /**
      * The newest scheduled run of the daily check (#413), from the run log: a manual re-run
      * ('workflow_dispatch') must not hide a schedule that stopped. Runs from before the event was

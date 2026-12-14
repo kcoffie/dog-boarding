@@ -71,7 +71,7 @@ async function snapshot(now, previous) {
   const changesSince = previous?.at && previous.at < since ? previous.at : since;
   const from = new Date(now.getTime() - 30 * 24 * 3600e3).toISOString().slice(0, 10);
 
-  const cron = must(await db.from('cron_health').select('cron_name, last_ran_at, status, result'), 'cron_health');
+  const cron = must(await db.from('cron_health').select('cron_name, last_ran_at, status, result, error_msg'), 'cron_health');
   const site = must(await db.from('site_access').select('session_expires_at, blocked_at, blocked_reason, cleared_at').limit(1), 'site_access');
   const queue = {};
   for (const s of ['pending', 'processing', 'failed']) {

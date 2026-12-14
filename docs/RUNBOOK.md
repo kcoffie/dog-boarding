@@ -188,6 +188,7 @@ One message per run, one line per booking (its ID and title), each sent once unt
 - **Workflow X: last success Nh ago:** open that workflow in Actions. If it's disabled, enable it. If it's failing, read the error (an expired Gmail token is a common one).
 - **Roster image broken:** call `/api/roster-image?type=weekend&token=…`. A 500 with `FUNCTION_INVOCATION_FAILED` means the function crashed on load. The last time (#246) a dependency bump caused it.
 - **Daily check: last scheduled run Nh ago / never recorded a scheduled run / failed:** the scheduled `check:daily` (#413) stopped or broke. Open the notes repo's `Daily check` workflow in Actions: if it's disabled, enable it; if its runs fail, read the log (a missing or rotated secret is the likely cause; the four it needs are listed at the top of the workflow). `SELECT ran_at, status, error_msg, result FROM cron_health_log WHERE cron_name = 'check-daily' ORDER BY ran_at DESC LIMIT 5;` (`result.event` says scheduled or manual; ops-watch counts scheduled runs only). "failed: check:daily alert not delivered" also shows as "Alerts not delivered (check-daily)": one problem, two lines; the next run retries the alert.
+- **Database backup: last success Nh ago / has never succeeded, Restore drill: last pass N days ago / has never passed:** see "Database backup alerts".
 - **Couldn't check …:** the check itself failed. Fix that first: missing `GH_ACTIONS_TOKEN`, an expired token, or Supabase down.
 
 **To see today's findings without alerting:** `curl -H "Authorization: Bearer $CRON_SECRET" "https://qboarding.vercel.app/api/ops-watch?dryRun=1"`.
@@ -195,6 +196,22 @@ One message per run, one line per booking (its ID and title), each sent once unt
 `cron-health-check` (GitHub) reports ops-watch itself when it hasn't run for 26 h, so each scheduler watches the other.
 
 ---
+
+### Database backup alerts (#392, #393)
+The nightly backup and the monthly restore drill run in the private backups repo (its README and workflows say how). `SELECT ran_at, status, error_msg, result FROM cron_health_log WHERE cron_name IN ('db-backup', 'db-restore-drill') ORDER BY ran_at DESC LIMIT 5;`
+- **"Database backup FAILED":** open the run. A version mismatch means Supabase upgraded Postgres: update `PG_MAJOR` (and the drill's image tag) in the workflows. A login error means `BACKUP_DB_URL` (the `backup_reader` session-pooler string) or its password changed.
+- **"Database backup: saved, but it looks wrong":** a pay table shrank (payments are never deleted) or the dump halved. Find out why before anything else. If it was intended (a payment removed by SQL on purpose), re-run Backup by hand with `accept_drop`.
+- **"Restore drill FAILED":** the newest backup didn't restore cleanly or doesn't match its manifest. The backups still exist; find which check failed in the run. An expected `pg_restore` error goes in the repo's `drill-allowlist.txt`, with the reason in the commit.
+
+### Restore the database (#393)
+Never into production unless production is lost. Steps (to be timed in the first drill by hand):
+1. Download the newest backup artifact from the backups repo (Actions → Backup → the run → artifact) and decrypt with the `age` key from Kate's password manager: `age -d -i key.txt -o db.dump db.dump.age` (and `manifest.tsv.age`).
+2. Create an empty Supabase project. Restore with `pg_restore` 17 as `postgres`, using the project's session-pooler string: `pg_restore --no-owner --dbname "<connection string>" db.dump`. A data-only restore into an existing schema needs `SET session_replication_role = replica` first (the paid-night lock triggers, 032).
+3. **Right away:** blank the booking-site session (`UPDATE site_access SET session_cookies = NULL;`), so the copy can't act on the site.
+4. Recreate the private `roster-images` bucket and re-run migration 026's storage policy. Old `message_log` image paths point at nothing; that's expected.
+5. Recreate the sign-in accounts by hand (they aren't in the backup).
+6. Check against the manifest: run the backups repo's `scripts/manifest.sql` (after `SET TimeZone = 'UTC'; SET DateStyle = 'ISO'; SET extra_float_digits = 3;`) and compare.
+7. Point the app at it only with that project's `VITE_SUPABASE_*`, and no messaging or booking-site secrets, until it's meant to replace production.
 
 ### "The Keepalive workflow failed" (or no notifications at all)
 

@@ -1,6 +1,6 @@
 /**
  * Ops watch: outcome checks that run outside GitHub. Expected values come from REQ-651.
- * @requirements REQ-651, REQ-657, REQ-658, REQ-662
+ * @requirements REQ-651, REQ-657, REQ-658, REQ-662, REQ-665
  *
  * Boundaries (Supabase, GitHub, the image endpoint, Kate's alert channel) are fakes passed to runOpsWatch.
  */
@@ -10,6 +10,7 @@ import {
   checkQueue,
   checkScheduleScan,
   checkDailyCheck,
+  checkBackups,
   checkSiteAccess,
   checkRoster,
   checkWorkflowRuns,
@@ -277,6 +278,48 @@ describe('REQ-662: the scheduled daily check still runs (#413)', () => {
   });
 });
 
+describe('REQ-665: the database backup and restore drill still run (#392, #393)', () => {
+  // A normal day: last night's 10:23 UTC backup (~7 h before 17:00 UTC), the drill on the 1st.
+  const last = (over = {}) => ({ backup: hoursAgo(7), drill: hoursAgo(15 * 24), ...over });
+
+  it("last night's backup and a drill 15 days ago are not findings", () => {
+    expect(checkBackups(last(), NOW)).toEqual([]);
+  });
+
+  it('a backup exactly 30 h ago is not yet a finding', () => {
+    expect(checkBackups(last({ backup: hoursAgo(30) }), NOW)).toEqual([]);
+  });
+
+  it('a missed night (last backup 31 h ago) is a finding', () => {
+    expect(checkBackups(last({ backup: hoursAgo(31) }), NOW))
+      .toEqual(['Database backup: last success 31h ago (limit 30h)']);
+  });
+
+  it('no successful backup at all is a finding', () => {
+    expect(checkBackups(last({ backup: null }), NOW)).toEqual(['Database backup has never succeeded']);
+  });
+
+  it('a drill exactly 35 days ago is not yet a finding', () => {
+    expect(checkBackups(last({ drill: hoursAgo(35 * 24) }), NOW)).toEqual([]);
+  });
+
+  it('a drill 36 days ago (a missed month) is a finding', () => {
+    expect(checkBackups(last({ drill: hoursAgo(36 * 24) }), NOW))
+      .toEqual(['Restore drill: last pass 36 days ago (limit 35 days)']);
+  });
+
+  it('no passing drill at all is a finding', () => {
+    expect(checkBackups(last({ drill: null }), NOW)).toEqual(['Restore drill has never passed']);
+  });
+
+  it('both stale: the backup first, then the drill', () => {
+    expect(checkBackups({ backup: hoursAgo(55), drill: hoursAgo(40 * 24) }, NOW)).toEqual([
+      'Database backup: last success 55h ago (limit 30h)',
+      'Restore drill: last pass 40 days ago (limit 35 days)',
+    ]);
+  });
+});
+
 describe('roster image', () => {
   it('HTTP 200 with image/png is not a finding', () => {
     expect(checkImage({ status: 200, contentType: 'image/png' })).toEqual([]);
@@ -336,6 +379,7 @@ describe('runOpsWatch', () => {
       fetchImage: async () => ({ status: 200, contentType: 'image/png' }),
       loadFailedAlerts: async () => [],
       loadDailyCheckHealth: async () => ({ last_ran_at: hoursAgo(23.5), status: 'success', error_msg: null }),
+      loadBackupRuns: async () => ({ backup: hoursAgo(7), drill: hoursAgo(13 * 24) }),
       sendAlert: async (text) => { sent.alert.push(text); return true; },
       sendEmail: async (text) => { sent.email.push(text); return true; },
       ...over,
@@ -515,6 +559,7 @@ describe('REQ-652: undelivered alerts', () => {
         'notify-4am.yml': hoursAgo(6), 'keepalive.yml': hoursAgo(24),
       }),
       loadDailyCheckHealth: async () => ({ last_ran_at: hoursAgo(23.5), status: 'success', error_msg: null }),
+      loadBackupRuns: async () => ({ backup: hoursAgo(7), drill: hoursAgo(13 * 24) }),
       fetchImage: async () => ({ status: 200, contentType: 'image/png' }),
       loadFailedAlerts: async () => [{ job_name: 'cron-health-check' }],
       sendAlert: async (t) => { sent.push(t); return true; },

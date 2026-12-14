@@ -1,6 +1,6 @@
 /**
  * Daily health check. Expected values come from REQ-662's acceptance criteria.
- * @requirements REQ-662
+ * @requirements REQ-662, REQ-665
  *
  * Production is the boundary: the snapshot rows are the shapes the runner reads (cron_health,
  * site_access, message_log, boardings, booking_status_changes). Names and IDs are synthetic.
@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import {
   rosterWindowsDue, checkRosters, checkNightly, checkScheduleRun, checkSiteAccess, checkQueue,
   checkIntegration, checkReconcile, checkAlerts, checkOverlaps, checkRates, checkRequests,
-  checkChanges, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday, payRate,
+  checkChanges, checkBackupRows, evaluate, ageResults, summarize, bulletLines, checkUnknownStatus, previousWorkday, payRate,
 } from '../lib/dailyCheck.js';
 import { nightRate as payNightRate } from '../utils/calculations.js';
 import { nightRate as sharedNightRate } from '../utils/nightRate.js';
@@ -99,6 +99,45 @@ describe('roster checks', () => {
   });
   it('on Tuesday Friday pm is not checked', () => {
     expect(checkRosters(allClaims('2026-12-01'), at('2026-12-01T20:00:00Z')).map((x) => x.key)).toEqual(['4am', '7am', '8:30am']);
+  });
+});
+
+describe('REQ-665: database backup and restore drill', () => {
+  const now = WED_NOON; // Wed 12-02 20:00 UTC = 12:00 PT
+  const row = (last_ran_at, status = 'success', error_msg = null) => ({ last_ran_at, status, error_msg });
+  const good = { 'db-backup': row('2026-12-02T10:30:00Z'), 'db-restore-drill': row('2026-12-01T11:50:00Z') };
+
+  it("last night's backup and this month's drill pass", () => {
+    expect(checkBackupRows(good, now)).toEqual([
+      { id: 'backup', key: 'db-backup', status: 'pass', detail: 'Database backup success at 12/02, 02:30' },
+      { id: 'backup', key: 'db-restore-drill', status: 'pass', detail: 'Restore drill passed at 12/01, 03:50' },
+    ]);
+  });
+  it('a backup exactly 30 h old passes; 30 h and 1 s old fails', () => {
+    expect(checkBackupRows({ ...good, 'db-backup': row('2026-12-01T14:00:00Z') }, now)[0].status).toBe('pass');
+    expect(checkBackupRows({ ...good, 'db-backup': row('2026-12-01T13:59:59Z') }, now)[0])
+      .toEqual({ id: 'backup', key: 'db-backup', status: 'fail', detail: 'Database backup last ran 12/01, 05:59, more than 30 h ago' });
+  });
+  it('a failed backup is a fail naming its error', () => {
+    expect(checkBackupRows({ ...good, 'db-backup': row('2026-12-02T10:30:00Z', 'failure', 'public.payments: 3 rows at the last backup, 2 now') }, now)[0])
+      .toEqual({ id: 'backup', key: 'db-backup', status: 'fail', detail: 'Database backup failure at 12/02, 02:30: public.payments: 3 rows at the last backup, 2 now' });
+  });
+  it('a backup that never ran is a warn (it ages to a fail)', () => {
+    expect(checkBackupRows({ 'db-restore-drill': good['db-restore-drill'] }, now)[0])
+      .toEqual({ id: 'backup', key: 'db-backup', status: 'warn', detail: 'The database backup has never run' });
+  });
+  it('a drill exactly 35 days old passes; older is a warn', () => {
+    expect(checkBackupRows({ ...good, 'db-restore-drill': row('2026-10-28T20:00:00Z') }, now)[1].status).toBe('pass');
+    expect(checkBackupRows({ ...good, 'db-restore-drill': row('2026-10-28T19:59:59Z') }, now)[1])
+      .toEqual({ id: 'backup', key: 'db-restore-drill', status: 'warn', detail: 'Restore drill last passed 10/28, 12:59, more than 35 days ago' });
+  });
+  it('a failed drill is a fail; one with no error text says so', () => {
+    expect(checkBackupRows({ ...good, 'db-restore-drill': row('2026-12-01T11:50:00Z', 'failure') }, now)[1])
+      .toEqual({ id: 'backup', key: 'db-restore-drill', status: 'fail', detail: 'Restore drill failure at 12/01, 03:50: no error recorded' });
+  });
+  it('a drill that never ran is a warn', () => {
+    expect(checkBackupRows({ 'db-backup': good['db-backup'] }, now)[1])
+      .toEqual({ id: 'backup', key: 'db-restore-drill', status: 'warn', detail: 'The restore drill has never run' });
   });
 });
 
@@ -426,6 +465,8 @@ describe('one snapshot, every check', () => {
         auth: { last_ran_at: '2026-12-02T00:37:00Z', status: 'success' },
         schedule: { last_ran_at: '2026-12-02T00:15:00Z', status: 'success', result: { statusGuardTripped: false, statusChanges: 0, reconcile: { errors: 0 } } },
         detail: { last_ran_at: '2026-12-02T00:50:00Z', status: 'success' },
+        'db-backup': { last_ran_at: '2026-12-02T10:30:00Z', status: 'success' },
+        'db-restore-drill': { last_ran_at: '2026-12-01T11:50:00Z', status: 'success' },
       },
       siteAccess: { session_expires_at: '2026-12-03T06:00:00Z' },
       queue: { pending: 0, processing: 0, failed: 0 },
@@ -435,8 +476,8 @@ describe('one snapshot, every check', () => {
       livePayments: 0,
     };
     const { counts, exitCode } = summarize(evaluate(snap, WED_NOON));
-    // 3 rosters + 3 nightly + schedule + session + queue + integration + overlap + rates = 12
-    expect(counts).toEqual({ pass: 12, info: 1, warn: 0, fail: 0 });
+    // 3 rosters + 3 nightly + backup + drill + schedule + session + queue + integration + overlap + rates = 14
+    expect(counts).toEqual({ pass: 14, info: 1, warn: 0, fail: 0 });
     expect(exitCode).toBe(0);
   });
 });

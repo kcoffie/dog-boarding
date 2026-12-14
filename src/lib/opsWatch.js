@@ -5,7 +5,7 @@
  * finding too: silence is never success. The I/O (Supabase, GitHub, the image endpoint, Kate's alert channel,
  * the email dispatch) is passed in, so the rules can be tested without it. Wiring: api/ops-watch.js.
  * Design: docs/specs/ops-watch-design-note.md.
- * @requirements REQ-651, REQ-652, REQ-657, REQ-659, REQ-662
+ * @requirements REQ-651, REQ-652, REQ-657, REQ-659, REQ-662, REQ-665
  */
 import { checkWindowRuns, morningWindowsDue } from './rosterTrigger.js';
 
@@ -143,6 +143,31 @@ export function checkDailyCheck(row, now) {
   return [];
 }
 
+export const BACKUP_MAX_AGE_HOURS = 30;
+export const DRILL_MAX_AGE_DAYS = 35;
+
+/**
+ * The database backup and its restore drill (#392, #393, REQ-665) still run. Both run on GitHub (a
+ * private repo), so this rule watches their last *successful* runs from Vercel: a failed run
+ * overwrites cron_health's row, so the run log is read, not the latest row.
+ * Backup, 30 h: it runs at 10:23 UTC and ops-watch at 17:00–17:59 UTC, so a good backup is ~7 h old
+ * and one missed night ~31 h. Drill, 35 days: it runs on the 1st of each month (31 days apart at most).
+ * @param {{ backup: string|null, drill: string|null }} last  ran_at of the newest successful
+ *   `db-backup` and `db-restore-drill` runs in `cron_health_log`, or null when there is none
+ */
+export function checkBackups(last, now) {
+  const findings = [];
+  if (!last.backup) findings.push('Database backup has never succeeded');
+  else if (hoursSince(last.backup, now) > BACKUP_MAX_AGE_HOURS) {
+    findings.push(`Database backup: last success ${Math.round(hoursSince(last.backup, now))}h ago (limit ${BACKUP_MAX_AGE_HOURS}h)`);
+  }
+  if (!last.drill) findings.push('Restore drill has never passed');
+  else if (hoursSince(last.drill, now) > DRILL_MAX_AGE_DAYS * 24) {
+    findings.push(`Restore drill: last pass ${Math.floor(hoursSince(last.drill, now) / 24)} days ago (limit ${DRILL_MAX_AGE_DAYS} days)`);
+  }
+  return findings;
+}
+
 /**
  * The booking-site breaker (#324, REQ-657): a finding every day it stays tripped. It alerted once
  * when it tripped; this keeps it from being forgotten.
@@ -185,6 +210,7 @@ export async function runOpsWatch(d) {
     ['the roster image', async () => checkImage(await d.fetchImage())],
     ['the alert log', async () => checkFailedAlerts(await d.loadFailedAlerts())],
     ['the daily check', async () => checkDailyCheck(await d.loadDailyCheckHealth(), now)],
+    ['the database backup', async () => checkBackups(await d.loadBackupRuns(), now)],
   ];
   for (const [what, run] of checks) {
     try {

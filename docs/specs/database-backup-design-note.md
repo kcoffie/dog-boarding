@@ -107,6 +107,8 @@ Secrets in the private backups repo, each with its reach:
 - `check:daily` shows the stale row.
 
 ## Open questions, settled on the first manual run
+Settled 12-14 (Kate ran the role SQL): the `BYPASSRLS` login works; Postgres 17.6; schemas beyond Supabase's own are `public` and `backup`; extensions `uuid-ossp`, `pgcrypto`, `pg_stat_statements` live in `extensions`.
+
 1. Can `postgres` create a `BYPASSRLS` login? (Kate runs the role SQL, then `select rolbypassrls from pg_roles where rolname = 'backup_reader'`.)
 2. Does a custom role log in through the session pooler, and do `pg_export_snapshot` and `--snapshot` work there?
 3. Which schemas does production hold beyond `public` and `backup`? (A read-only query.)
