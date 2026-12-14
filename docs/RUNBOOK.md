@@ -433,7 +433,7 @@ All secrets must be **Repository secrets** (not environment secrets) for workflo
 | `META_WHATSAPP_TOKEN` | notify workflows | System user token — never expires |
 | `NOTIFY_RECIPIENTS` | notify workflows | E.164, comma-separated |
 | `ROSTER_CHANNEL` | Vercel env (not a secret) | Required. `telegram` = roster to Kate only, intraday off (REQ-655) |
-| `TELEGRAM_BOT_TOKEN` | integration-check, health-check, gmail-monitor (+ Vercel: ops-watch, send-question; + **notes repo**: check-daily, #413) | `@qap_alert_bot` token from @BotFather. Rotate with `/revoke`, then update GitHub, Vercel **and** the notes repo |
+| `TELEGRAM_BOT_TOKEN` | integration-check, health-check, gmail-monitor (+ Vercel: ops-watch, send-question; + **notes repo**: check-daily, #413; + **backups repo**: backup and drill alerts, #392) | `@qap_alert_bot` token from @BotFather. Rotate with `/revoke`, then update GitHub, Vercel, the notes repo **and** the backups repo |
 | `TELEGRAM_ALERT_CHAT_ID` | same as above | Kate's private chat with the bot (from `getUpdates` after she messages it once) |
 | `ANTHROPIC_API_KEY` | gmail-monitor | Optional one-line summary of each alert email (plain `fetch`, no SDK); skipped if unset |
 | `GMAIL_CLIENT_ID` | gmail-monitor | Google Cloud OAuth2 |
@@ -441,3 +441,5 @@ All secrets must be **Repository secrets** (not environment secrets) for workflo
 | `GMAIL_REFRESH_TOKEN` | gmail-monitor | Long-lived, doesn't expire for personal accounts in test mode |
 | `APP_URL` | notify workflows | `https://qboarding.vercel.app` |
 | `INTERNAL_API_TOKEN` | notify workflows | Server-only token for the jobs' endpoints (REQ-656) |
+| `BACKUP_DB_URL` | **backups repo** only: backup, drill (to record its run) (#392) | `backup_reader`'s session-pooler connection string (reads the app's schemas, writes only its run records). Rotate: `ALTER ROLE backup_reader PASSWORD …`, then update this secret |
+| `AGE_SECRET_KEY` | **backups repo** only: restore drill (#393) | The `age` private key that opens the backups; the other copy is in Kate's password manager. Rotating it means a new key pair: put the new public key in `backup.yml`; older backups still need the old key |

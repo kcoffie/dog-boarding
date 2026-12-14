@@ -194,6 +194,10 @@ describe('what the rules are given', () => {
       ['eq', 'status', 'success'],
     ]));
     expect(log.filter(([m, k]) => m === 'eq' && k === 'status')).toHaveLength(2);
+    // The newest success: ran_at descending, one row, read by ran_at.
+    expect(log.filter(([m, k, o]) => m === 'order' && k === 'ran_at' && o?.ascending === false).length).toBeGreaterThanOrEqual(3);
+    expect(log.filter(([m, n]) => m === 'limit' && n === 1).length).toBeGreaterThanOrEqual(3);
+    expect(log.filter(([m, cols]) => m === 'select' && cols === 'ran_at')).toHaveLength(2);
     // cron_health's latest row (a failed run overwrites it) is never read for these.
     expect(calls.some(([t, m, k, v]) => t === 'cron_health' && m === 'eq' && k === 'cron_name' && String(v).startsWith('db-'))).toBe(false);
   });

@@ -1885,8 +1885,8 @@ Each working session started and ended with the same long prompt, pasted by hand
 The database holds the only copy of the app's own records. A nightly backup is kept outside Supabase, and a monthly drill restores it to prove it works. The jobs run in a private repo (design: `docs/specs/database-backup-design-note.md`); this repo holds what watches them: `checkBackups` in `src/lib/opsWatch.js` (ops-watch) and `checkBackupRows` in `src/lib/dailyCheck.js` (`check:daily`).
 
 **Acceptance Criteria:**
-- **Backup:** nightly; dump and manifest from one snapshot; encrypted; kept 30 days (Mondays 90, the 1st of the month 400). A failed run, a `payments` count lower than the last good backup's, another pay table or the dump at half or less, alerts Kate and records `failure`
-- **Drill:** monthly and after any change to the jobs; pass = `pg_restore` clean (or only allow-listed errors) and the restored copy's manifest equals the backup's
+- **Backup:** nightly; dump and manifest from one snapshot; encrypted; kept 30 days (Mondays 90, the 1st of the month 400). A failed, timed-out or cancelled run, a `payments` count lower than the last good backup's, `payment_nights` or `night_assignments` at half or less of a count of 10 or more, a pay table missing, or a dump under half the last one's size, alerts Kate and records `failure`
+- **Drill:** monthly and after any change to the jobs; pass = `pg_restore` clean (every error line allow-listed; blank allow-list lines ignored; a non-zero exit with no error line fails) and the restored copy's manifest, read with the backup's own copy of the manifest SQL, equals the backup's
 - **Ops-watch:** see REQ-651 (newest successful backup over 30 h, drill over 35 days, either never: a finding)
 - **check:daily**, from the `cron_health` rows: backup `failure` or older than 30 h = fail, never run = warn; drill `failure` = fail, older than 35 days or never run = warn. Each fail names the row's error
 

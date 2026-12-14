@@ -159,7 +159,7 @@ export function checkBackups(last, now) {
   const findings = [];
   if (!last.backup) findings.push('Database backup has never succeeded');
   else if (hoursSince(last.backup, now) > BACKUP_MAX_AGE_HOURS) {
-    findings.push(`Database backup: last success ${Math.round(hoursSince(last.backup, now))}h ago (limit ${BACKUP_MAX_AGE_HOURS}h)`);
+    findings.push(`Database backup: last success ${Math.ceil(hoursSince(last.backup, now))}h ago (limit ${BACKUP_MAX_AGE_HOURS}h)`);
   }
   if (!last.drill) findings.push('Restore drill has never passed');
   else if (hoursSince(last.drill, now) > DRILL_MAX_AGE_DAYS * 24) {

@@ -3,7 +3,7 @@
 ## Problem
 The Supabase database holds the only copy of the app's own records: night assignments, payments and the nights they paid, employees and settings. It also holds the synced bookings and dogs. A bad migration, a mistaken `DELETE`, a compromised key or a lost project has to be recoverable from a copy kept outside Supabase.
 
-Synced data (bookings, dogs, daytime visits) can be re-read from the booking site, slowly and at a request cost. The app's own records exist nowhere else, so this is high priority under the triage rule, by **Wed 12-23**.
+Synced data (bookings, dogs, daytime visits) can be re-read from the booking site, slowly and at a request cost. The app's own records exist nowhere else, so this is high priority, by **Wed 12-23**.
 
 Size: 24 tables in `public`, tens of thousands of rows, almost all of them in sync and log tables. A compressed dump is a few MB.
 
@@ -38,8 +38,8 @@ A backup counts only once a restore from it has worked (#393).
 
   If snapshot export doesn't work through the pooler (checked on the first manual run), the fallback is: pay tables compared exactly, a stated tolerance on sync and log tables.
 - **Versions:** `pg_dump`'s major version is pinned to the server's (PostgreSQL apt repository). The job prints both and fails on a mismatch. The RUNBOOK says what to do: update the pinned major.
-- **Encryption:** the dump and manifest are encrypted with `age` (pinned) to a public key in the workflow, then uploaded as an artifact. An upload failure fails the run before success is recorded.
-- **Kept:** private repos allow 1–400 days. Daily copies 30 days, Monday copies 90, the first copy of each month 400. A few MB each; GitHub Free includes 500 MB of artifact storage. The job prints the total.
+- **Encryption:** the dump and manifest are encrypted with `age` (Ubuntu's package) to a public key in the workflow, then uploaded as an artifact. An upload failure fails the run before success is recorded.
+- **Kept:** private repos allow 1–400 days. Daily copies 30 days, Monday copies 90, the first copy of each month 400. A few MB each; GitHub Free includes 500 MB of artifact storage. The repo's retention setting must be 400 days; the job fails if it's lower, rather than letting the monthly copy expire early.
 - **A green dump with bad data in it:** pay rows are only ever soft-deleted (#389), so their counts never fall. The job compares the manifest with the previous one and alerts on any drop in a pay table's count, or a sharp drop in dump size.
 - **Not included:**
   - Sign-in accounts (`auth`): recreated by hand after a total loss (RUNBOOK).
@@ -117,6 +117,9 @@ Settled 12-14 (Kate ran the role SQL): the `BYPASSRLS` login works; Postgres 17.
 
 ## Architect review (2026-12-14): proceed with changes
 6 must-fix, folded into this version: the restore container, the image bucket, the full secrets list, one snapshot for dump and manifest, ops-watch reads the last success from the log, the retention limits.
+
+## Reviewer (2026-12-14): changes requested, fixed
+3 must (a timeout or cancel alerted no one: alerts now run on cancel too, and the dump gives up on a held lock after 60 s; the 400-day copies would have been cut to the repo's 90-day setting: the job now fails when the setting is lower; the backup's checks had no tests: unit tests in the backups repo), 8 should (among them: a blank allow-list line allowed every error; the manifest's order followed the database's collation; the drill now runs after any Backup a push or a person starts, on that backup, with the manifest SQL the backup was made with; the drill's database starts in a step so a failed start still alerts).
 
 ## Kate's decisions (2026-12-14): all recommended
 1. `pg_dump` with the narrow `backup_reader` login (if Supabase refuses the role, back to Kate).

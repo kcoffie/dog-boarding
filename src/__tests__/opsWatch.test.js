@@ -295,6 +295,11 @@ describe('REQ-665: the database backup and restore drill still run (#392, #393)'
       .toEqual(['Database backup: last success 31h ago (limit 30h)']);
   });
 
+  it('just over the limit (30.4 h) shows as 31h, never as "30h ago (limit 30h)"', () => {
+    expect(checkBackups(last({ backup: hoursAgo(30.4) }), NOW))
+      .toEqual(['Database backup: last success 31h ago (limit 30h)']);
+  });
+
   it('no successful backup at all is a finding', () => {
     expect(checkBackups(last({ backup: null }), NOW)).toEqual(['Database backup has never succeeded']);
   });

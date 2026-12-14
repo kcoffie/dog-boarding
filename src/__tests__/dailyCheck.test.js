@@ -122,6 +122,10 @@ describe('REQ-665: database backup and restore drill', () => {
     expect(checkBackupRows({ ...good, 'db-backup': row('2026-12-02T10:30:00Z', 'failure', 'public.payments: 3 rows at the last backup, 2 now') }, now)[0])
       .toEqual({ id: 'backup', key: 'db-backup', status: 'fail', detail: 'Database backup failure at 12/02, 02:30: public.payments: 3 rows at the last backup, 2 now' });
   });
+  it('a failed backup with no error text says so', () => {
+    expect(checkBackupRows({ ...good, 'db-backup': row('2026-12-02T10:30:00Z', 'failure') }, now)[0].detail)
+      .toBe('Database backup failure at 12/02, 02:30: no error recorded');
+  });
   it('a backup that never ran is a warn (it ages to a fail)', () => {
     expect(checkBackupRows({ 'db-restore-drill': good['db-restore-drill'] }, now)[0])
       .toEqual({ id: 'backup', key: 'db-backup', status: 'warn', detail: 'The database backup has never run' });
