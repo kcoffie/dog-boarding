@@ -23,6 +23,7 @@ All automated work in this system runs as either Vercel cron jobs (nightly, insi
 | `notify-friday-pm` | Vercel crons (22:00, 23:00, Sat 00:00 UTC); GH Actions manual only | 3:00 PM Fri, 4pm retry | Always (REQ-659) | Full team |
 | `notify-intraday` | GH Actions | 9am–8pm hourly Mon–Fri | On boarding delta | Full team |
 | `check-daily` (#413) | GH Actions in the **private notes repo** (logs private) | 10:37 AM daily (17:37 UTC; 9:37 AM PST) | When a new fail appears | Kate only |
+| `db-backup` (#392), `db-restore-drill` (#393) | GH Actions in a **private backups repo** (logs and artifacts private) | 2:23 AM PST nightly (10:23 UTC); drill the 1st of each month | When a run fails or a backup looks wrong | Kate only |
 
 ---
 
@@ -129,6 +130,15 @@ Jobs that run independently of the sync pipeline to catch failures the pipeline 
 **Goes red only** on a crash (exit 2) or an undelivered alert (exit 1, retried next run). An open fail is reported once, not daily.
 
 **Secrets (notes repo):** `VITE_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID`.
+
+### `db-backup` — 10:23 UTC nightly, `db-restore-drill` — the 1st of each month (#392, #393, REQ-665)
+**What:** a `pg_dump` of the app's schemas (`public`, `backup`) and a manifest (row counts, function/trigger/policy counts, pay-table checksums) taken from one snapshot, both encrypted with `age`, kept as a workflow artifact (30 days; Mondays 90; the 1st of the month 400). The drill restores the newest backup into a `supabase/postgres` container of the server's version and compares it with the manifest. Both run from a **private backups repo** and log in as `backup_reader`, which reads the app's schemas and writes only its own run records. Design: `docs/specs/database-backup-design-note.md`.
+
+**Why:** the database holds the only copy of the app's own records; a backup counts once a restore from it has worked.
+
+**Alerts:** a failed run, or a backup whose `payments` count fell (or another pay table or the dump halved), alerts Kate on Telegram from the run; ops-watch reports the newest *successful* backup older than 30 h and drill older than 35 days (from `cron_health_log`), and `check:daily` shows both rows.
+
+**Not in the backup:** sign-in accounts (recreated by hand; the app's `user_id` links restore against placeholder accounts) and the roster-image bucket (images regenerate). Restore steps: RUNBOOK, "Restore the database".
 
 ### `integration-check` — 1am, 9am, 5pm PDT (3× daily)
 **What:** The main system health check. Uses Playwright (real browser) to render the AGYD schedule page, compares what it sees against what's in the DB, and sends the report to Kate (Telegram, REQ-652).

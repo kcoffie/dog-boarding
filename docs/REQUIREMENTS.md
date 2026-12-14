@@ -1581,6 +1581,7 @@ A daily Vercel cron (`/api/ops-watch`, 17:00 UTC) checks the outcomes the client
 - `cron-health-check` reports `ops-watch` when its last run is more than 26 h old
 - **Schedule scan (#275):** one finding, from the `schedule` row of `cron_health`, in this order: no row; last run more than 26 h ago; still `started` (hung or killed); `failure` (with its error); `result.action` is `session_cleared`; `result.found` is 0. A successful scan with no recorded `result` isn't treated as found = 0
 - **Scheduled daily check (#413, REQ-662):** one finding, from the newest `check-daily` run in `cron_health_log` that was scheduled (`result.event` = `schedule`, or no event recorded: runs from before it was recorded). A manual re-run (`workflow_dispatch`) never counts, so it can't hide a stopped schedule. In this order: no row; last run more than 30 h ago (ops-watch runs 17:00–17:59 UTC, so a normal row is at most ~24.5 h old; a run started ~5 h late passes and a missed day is a finding); `failure` (with its error). A `success` row whose check found fails is not a finding: the check alerted on those itself
+- **Database backup and restore drill (#392, #393, REQ-665):** from the run log (`cron_health_log`), the newest *successful* `db-backup` and `db-restore-drill` runs (a failed run overwrites `cron_health`'s row, so that row isn't read). Findings, backup first: no successful backup; the last one more than 30 h old (it runs at 10:23 UTC, so a good one is ~7 h old at 17:00 and a missed night ~31 h); no passing drill; the last one more than 35 days old (monthly, on the 1st)
 
 **Tests:** `src/__tests__/opsWatch.test.js`
 
@@ -1877,6 +1878,19 @@ Each working session started and ended with the same long prompt, pasted by hand
 - The skills hold no client, pet, staff or business names; anything private is read from `notes/SESSION_RITUAL.md`
 
 **Tests:** `src/__tests__/sessionRitual.test.js`
+
+### REQ-665: Database backup and restore drill
+**Added:** v6.13.0 | **Status:** In progress (#392, #393)
+
+The database holds the only copy of the app's own records. A nightly backup is kept outside Supabase, and a monthly drill restores it to prove it works. The jobs run in a private repo (design: `docs/specs/database-backup-design-note.md`); this repo holds what watches them: `checkBackups` in `src/lib/opsWatch.js` (ops-watch) and `checkBackupRows` in `src/lib/dailyCheck.js` (`check:daily`).
+
+**Acceptance Criteria:**
+- **Backup:** nightly; dump and manifest from one snapshot; encrypted; kept 30 days (Mondays 90, the 1st of the month 400). A failed, timed-out or cancelled run, a `payments` count lower than the last good backup's, `payment_nights` or `night_assignments` at half or less of a count of 10 or more, a pay table missing, or a dump under half the last one's size, alerts Kate and records `failure`
+- **Drill:** monthly and after any change to the jobs; pass = `pg_restore` clean (every error line allow-listed; blank allow-list lines ignored; a non-zero exit with no error line fails) and the restored copy's manifest, read with the backup's own copy of the manifest SQL, equals the backup's
+- **Ops-watch:** see REQ-651 (newest successful backup over 30 h, drill over 35 days, either never: a finding)
+- **check:daily**, from the `cron_health` rows: backup `failure` or older than 30 h = fail, never run = warn; drill `failure` = fail, older than 35 days or never run = warn. Each fail names the row's error
+
+**Tests:** `src/__tests__/opsWatch.test.js`, `src/__tests__/opsWatchHandler.test.js`, `src/__tests__/dailyCheck.test.js`
 
 ---
 
