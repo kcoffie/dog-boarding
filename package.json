@@ -38,7 +38,7 @@
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
     "react-select": "^5.10.2",
-    "satori": "0.33.5"
+    "satori": "0.67.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
